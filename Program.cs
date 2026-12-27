@@ -27,9 +27,12 @@ record DiskSnapshot(char Letter, long Total, long Free, bool Available)
 static class Program
 {
     private const string Prefix = "com.rkfsociety.deckpulse.disk.";
-    private static readonly ConcurrentDictionary<string, char> Visible = new();
+    private static readonly ConcurrentDictionary<string, string> Visible = new();
     private static readonly ConcurrentDictionary<string, string> Last = new();
     private static readonly SemaphoreSlim SendGate = new(1);
+    private static readonly SemaphoreSlim UpdateGate = new(1);
+    private static readonly SystemMetrics SystemRead = new();
+    private const string SystemPrefix = "com.rkfsociety.deckpulse.system.";
     private static readonly string LogPath = Path.Combine(AppContext.BaseDirectory, "deckpulse.log");
     static void Log(string text) { try { File.AppendAllText(LogPath,$"{DateTimeOffset.Now:O} {text}\n"); } catch { } }
     static string? Arg(string[] args, string name) { int i=Array.IndexOf(args,name);return i>=0 && i+1<args.Length?args[i+1]:null; }
@@ -57,22 +60,25 @@ static class Program
         } catch (Exception e) { Log($"open disk {letter} failed: {e.GetType().Name}"); }
     }
     static string FreeText(DiskSnapshot d) => d.Available ? $"{d.Free/1073741824d:0.#} GB FREE" : "OFFLINE";
-    static byte[] Render(DiskSnapshot d)
+    static bool IsSystem(string? action) => action is SystemPrefix+"cpu" or SystemPrefix+"ram" or SystemPrefix+"gpu";
+    static MetricCard ToCard(DiskSnapshot d) => new($"{d.Letter}:",d.Available?d.Used:null,FreeText(d));
+    static byte[] Render(DiskSnapshot d) => Render(ToCard(d));
+    static byte[] Render(MetricCard d)
     {
         using var bmp = new Bitmap(144,144,PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode=SmoothingMode.AntiAlias; g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         g.Clear(Color.FromArgb(12,18,28));
-        var accent = !d.Available ? Color.FromArgb(150,160,174) : d.Used>=90 ? Color.FromArgb(255,87,105) : d.Used>=80 ? Color.FromArgb(255,188,77) : Color.FromArgb(51,216,162);
+        var accent = d.Percent is null ? Color.FromArgb(150,160,174) : d.Percent>=90 ? Color.FromArgb(255,87,105) : d.Percent>=80 ? Color.FromArgb(255,188,77) : Color.FromArgb(51,216,162);
         using var brush = new SolidBrush(accent); using var text = new SolidBrush(Color.FromArgb(240,246,255)); using var muted = new SolidBrush(Color.FromArgb(162,177,197));
         using var label = new Font("Segoe UI",22,FontStyle.Bold,GraphicsUnit.Pixel); using var big = new Font("Segoe UI",42,FontStyle.Bold,GraphicsUnit.Pixel); using var small = new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel);
         using var center = new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};
         g.FillRectangle(brush,0,0,144,4);
-        g.DrawString($"{d.Letter}:",label,text,new RectangleF(0,7,144,28),center);
-        g.DrawString(d.Available?$"{d.Used}%":"—",big,brush,new RectangleF(0,33,144,58),center);
+        g.DrawString(d.Label,label,text,new RectangleF(0,7,144,28),center);
+        g.DrawString(d.Percent is int percent?$"{percent}%":"—",big,brush,new RectangleF(0,33,144,58),center);
         using var rail = new SolidBrush(Color.FromArgb(37,49,65)); g.FillRectangle(rail,12,99,120,8);
-        if(d.Available)g.FillRectangle(brush,12,99,120*d.Used/100f,8);
-        g.DrawString(FreeText(d),small,muted,new RectangleF(1,111,142,24),center);
+        if(d.Percent is int used)g.FillRectangle(brush,12,99,120*used/100f,8);
+        g.DrawString(d.Detail,small,muted,new RectangleF(1,111,142,24),center);
         using var output=new MemoryStream(); bmp.Save(output,ImageFormat.Png);return output.ToArray();
     }
     static async Task Send(ClientWebSocket ws,object value,CancellationToken ct)
@@ -83,15 +89,22 @@ static class Program
     // Только реальные, видимые кнопки. Один замер на том за цикл.
     static async Task UpdateKeys(ClientWebSocket ws,CancellationToken ct)
     {
-        var active=Visible.ToArray();var snapshots=active.Select(p=>p.Value).Distinct().ToDictionary(c=>c,DiskSnapshot.Read);
-        foreach(var pair in active){
-            if(!Visible.TryGetValue(pair.Key,out var c)||c!=pair.Value)continue;
-            var d=snapshots[c];var signature=$"{d.Available}/{d.Used}/{FreeText(d)}";
-            if(Last.TryGetValue(pair.Key,out var old)&&old==signature)continue;
-            var image="data:image/png;base64,"+Convert.ToBase64String(Render(d));
-            await Send(ws,new{ @event="setImage",context=pair.Key,payload=new{image,target=0}},ct);
-            Last[pair.Key]=signature;
-        }
+        await UpdateGate.WaitAsync(ct);
+        try {
+            var active=Visible.ToArray();var snapshots=new Dictionary<string,MetricCard>(StringComparer.Ordinal);
+            foreach(var action in active.Select(p=>p.Value).Distinct()){
+                if(GetLetter(action) is char letter)snapshots[action]=ToCard(DiskSnapshot.Read(letter));
+                else if(IsSystem(action))snapshots[action]=SystemRead.Read(action[SystemPrefix.Length..]);
+            }
+            foreach(var pair in active){
+                if(!Visible.TryGetValue(pair.Key,out var action)||action!=pair.Value||!snapshots.TryGetValue(action,out var d))continue;
+                string signature=$"{d.Label}/{d.Percent}/{d.Detail}";
+                if(Last.TryGetValue(pair.Key,out var old)&&old==signature)continue;
+                var image="data:image/png;base64,"+Convert.ToBase64String(Render(d));
+                await Send(ws,new{ @event="setImage",context=pair.Key,payload=new{image,target=0}},ct);
+                Last[pair.Key]=signature;
+            }
+        }finally{UpdateGate.Release();}
     }
     static async Task Tick(ClientWebSocket ws,CancellationToken ct)
     {
@@ -109,13 +122,13 @@ static class Program
             var context=cx.GetString();if(string.IsNullOrEmpty(context)||context.Length>512)continue;
             if(ev.GetString()=="willDisappear"){Visible.TryRemove(context,out _);Last.TryRemove(context,out _);continue;}
             if(ev.GetString() is not ("willAppear" or "keyDown" or "didReceiveSettings"))continue;
-            if(!root.TryGetProperty("action",out var a)||GetLetter(a.GetString()) is not char letter)continue;
+            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&GetLetter(action) is null))continue;
             if(ev.GetString()=="keyDown") {
-                if(Visible.TryGetValue(context,out var current) && current==letter) OpenDisk(letter);
+                if(Visible.TryGetValue(context,out var current) && current==action && GetLetter(action) is char letter) OpenDisk(letter);
                 continue;
             }
-            if(ev.GetString()=="willAppear")Log($"visible disk {letter}");
-            Visible[context]=letter;Last.TryRemove(context,out _);await UpdateKeys(ws,ct);
+            if(ev.GetString()=="willAppear")Log(GetLetter(action) is char disk?$"visible disk {disk}":$"visible {action[SystemPrefix.Length..]}");
+            Visible[context]=action;Last.TryRemove(context,out _);await UpdateKeys(ws,ct);
         }
     }
     static async Task<int> Main(string[] args)
@@ -128,8 +141,17 @@ static class Program
             DiskSnapshot Ready(char c) => new(c, 100, 25, true);
             DiskSnapshot Offline(char c) => new(c, 0, 0, false);
             if(!TryOpenDisk('g', Ready, opened.Add) || opened.Count!=1 || opened[0]!="G:\\" || TryOpenDisk('X', Offline, opened.Add) || TryOpenDisk('/', Ready, opened.Add) || opened.Count!=1) return 3;
+            if(SystemMetrics.CpuDelta(10,100,30,200)!=80||SystemMetrics.CpuDelta(10,100,30,100)!=null||SystemMetrics.CpuDelta(10,100,150,200)!=null)return 4;
+            if(SystemMetrics.AggregateGpu(new[]{("pid_1_luid_0_phys_0_eng_0_engtype_3D",40d),("pid_2_luid_0_phys_0_eng_0_engtype_3D",20d),("pid_1_luid_0_phys_0_eng_1_engtype_Copy",50d)})!=60 || SystemMetrics.AggregateGpu(new[]{("unknown",50d)})!=null)return 5;
+            using(var metrics=new SystemMetrics()){
+                _=metrics.Read("cpu");_=metrics.Read("gpu");await Task.Delay(1100);
+                var readings=new[]{metrics.Read("cpu"),metrics.Read("ram"),metrics.Read("gpu")};
+                if(readings[0].Percent is null||readings[1].Percent is null)return 6;
+                foreach(var reading in readings)File.WriteAllBytes(Path.Combine(args[1],reading.Label+".png"),Render(reading));
+                File.WriteAllText(Path.Combine(args[1],"system-metrics.json"),JsonSerializer.Serialize(readings));
+            }
             foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).Select(d=>DiskSnapshot.Read(d.Name[0]))){File.WriteAllBytes(Path.Combine(args[1],$"{d.Letter}.png"),Render(d));Console.WriteLine($"{d.Letter}: {d.Used}% used, {FreeText(d)}; available={d.Available}");}
-            File.WriteAllBytes(Path.Combine(args[1],"offline.png"),Render(new('X',0,0,false)));return 0;
+            File.WriteAllBytes(Path.Combine(args[1],"offline.png"),Render(new DiskSnapshot('X',0,0,false)));return 0;
         }
         if(!int.TryParse(Arg(args,"-port"),out var port)||port is <1 or >65535||Arg(args,"-pluginUUID") is not string uuid||Arg(args,"-registerEvent") is not string registration)return 1;
         using var ws=new ClientWebSocket();using var cts=new CancellationTokenSource();
@@ -138,6 +160,6 @@ static class Program
             await Send(ws,new{@event=registration,uuid},cts.Token);Log("registered");
             var receive=Receive(ws,cts.Token);var tick=Tick(ws,cts.Token);await Task.WhenAny(receive,tick);cts.Cancel();
             try{await Task.WhenAll(receive,tick);}catch(OperationCanceledException){}return 0;
-        }catch(Exception e){Log($"failed: {e.GetType().Name}");return 2;}
+        }catch(Exception e){Log($"failed: {e.GetType().Name}");return 2;}finally{SystemRead.Dispose();}
     }
 }

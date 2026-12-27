@@ -7,7 +7,7 @@
   "Description": "Локальный мониторинг дисков Windows",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.1.1",
+  "Version": "0.2.0",
   "OS": [
     {
       "Platform": "windows",
@@ -112,6 +112,63 @@
       "SupportedInMultiActions": false,
       "Tooltip": "Заполнение и свободное место. Нажмите, чтобы открыть диск в Проводнике.",
       "UUID": "com.rkfsociety.deckpulse.disk.h"
+    },
+    {
+      "Icon": "images/CPU.png",
+      "Name": "CPU",
+      "States": [
+        {
+          "Image": "images/CPU.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Общая загрузка процессора",
+      "UUID": "com.rkfsociety.deckpulse.system.cpu"
+    },
+    {
+      "Icon": "images/RAM.png",
+      "Name": "RAM",
+      "States": [
+        {
+          "Image": "images/RAM.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Использование оперативной памяти",
+      "UUID": "com.rkfsociety.deckpulse.system.ram"
+    },
+    {
+      "Icon": "images/GPU.png",
+      "Name": "GPU",
+      "States": [
+        {
+          "Image": "images/GPU.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Максимальная загрузка движка GPU по счётчикам Windows",
+      "UUID": "com.rkfsociety.deckpulse.system.gpu"
     }
   ]
 }
