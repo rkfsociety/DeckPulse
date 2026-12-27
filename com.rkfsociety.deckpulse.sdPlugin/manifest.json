@@ -7,7 +7,7 @@
   "Description": "Локальный мониторинг дисков Windows",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.4.0",
+  "Version": "0.5.0",
   "OS": [
     {
       "Platform": "windows",
@@ -315,6 +315,60 @@
       "SupportedInMultiActions": false,
       "Tooltip": "Том виден внутри виртуальной папки DeckPulse; вне папки клавиша пустая.",
       "UUID": "com.rkfsociety.deckpulse.folder.slot.h"
+    },
+    {
+      "Icon": "images/all-disks.png",
+      "Name": "Все диски",
+      "States": [
+        {
+          "Image": "images/all-disks.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Общий процент заполнения доступных локальных томов.",
+      "UUID": "com.rkfsociety.deckpulse.disk.summary"
+    },
+    {
+      "Icon": "images/rank-default.png",
+      "Name": "Минимум свободного места",
+      "States": [
+        {
+          "Image": "images/rank-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Первый локальный диск по минимальному свободному объёму. Нажмите для открытия показанного тома.",
+      "UUID": "com.rkfsociety.deckpulse.disk.lowfree.1"
+    },
+    {
+      "Icon": "images/rank-default.png",
+      "Name": "Второй минимум свободного места",
+      "States": [
+        {
+          "Image": "images/rank-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Второй локальный диск по минимальному свободному объёму. Нажмите для открытия показанного тома.",
+      "UUID": "com.rkfsociety.deckpulse.disk.lowfree.2"
     }
   ]
 }

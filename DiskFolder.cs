@@ -32,7 +32,7 @@ sealed class DiskFolder
     }
 
     // Взвешиваем по объёму, а не по среднему проценту; недоступные тома исключаем.
-    internal static MetricCard Summary(IEnumerable<DiskSnapshot> snapshots)
+    internal static MetricCard Summary(IEnumerable<DiskSnapshot> snapshots, int? expectedCount=null)
     {
         var ready = snapshots.Where(x => x.Available && x.Total > 0)
             .GroupBy(x => x.Letter).Select(g => g.First()).ToArray();
@@ -42,7 +42,8 @@ sealed class DiskFolder
         int used = (int)Math.Clamp(Math.Round((1 - free / total) * 100), 0, 100);
         var gb = free / 1073741824m;
         string capacity = gb >= 1024 ? $"{gb / 1024:0.##} TB" : $"{gb:0.#} GB";
-        string detail = ready.Length == Letters.Length ? $"{capacity} FREE" : $"{ready.Length}/{Letters.Length} · {capacity}";
+        int count=expectedCount ?? Letters.Length;
+        string detail = ready.Length == count ? $"{capacity} FREE" : $"{ready.Length}/{count} · {capacity}";
         int alert = ready.Any(x => x.Used >= 90) ? 2 : ready.Any(x => x.Used >= 80) ? 1 : 0;
         return new("ДИСКИ", used, detail, Style: CardStyle.Folder, AlertLevel: alert);
     }

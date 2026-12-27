@@ -30,6 +30,7 @@ static class Program
     private static readonly ConcurrentDictionary<string, KeyBinding> Visible = new();
     private static readonly DiskFolder Navigation = new();
     private static readonly ConcurrentDictionary<string, string> Last = new();
+    private static readonly ConcurrentDictionary<string, char> RenderedDisk = new();
     private static readonly SemaphoreSlim SendGate = new(1);
     private static readonly SemaphoreSlim UpdateGate = new(1);
     private static readonly SystemMetrics SystemRead = new();
@@ -112,9 +113,10 @@ static class Program
         try {if(ws.State==WebSocketState.Open) await ws.SendAsync(raw,WebSocketMessageType.Text,true,ct);} finally{SendGate.Release();}
     }
     // Только реальные, видимые кнопки. Один замер на том за цикл.
-    static async Task UpdateKeys(WebSocket ws,CancellationToken ct,Func<char,DiskSnapshot>? readDisk=null)
+    static async Task UpdateKeys(WebSocket ws,CancellationToken ct,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null)
     {
         readDisk ??= DiskSnapshot.Read;
+        fixedLetters ??= DiskOverview.FixedLetters;
         await UpdateGate.WaitAsync(ct);
         try {
             var active=Visible.ToArray();var snapshots=new Dictionary<string,MetricCard>(StringComparer.Ordinal);
@@ -128,9 +130,11 @@ static class Program
                 else if(IsSystem(action))snapshots[action]=SystemRead.Read(action[SystemPrefix.Length..]);
                 else if(IsNetwork(action))snapshots[action]=NetworkRead.Read(action[NetworkPrefix.Length..]);
             }
+            DiskSnapshot[] all=active.Any(p=>DiskOverview.IsAction(p.Value.Action))?fixedLetters().Select(ReadDisk).ToArray():Array.Empty<DiskSnapshot>();
+            var lowest=DiskOverview.LowestFree(all);
             foreach(var pair in active){
                 if(!Visible.TryGetValue(pair.Key,out var binding)||binding!=pair.Value)continue;
-                MetricCard d;
+                MetricCard d;char? renderedLetter=null;
                 if(DiskFolder.IsAction(binding.Action)) {
                     var route=Navigation.Resolve(binding.Device,binding.Action);
                     d=route.Kind switch {
@@ -139,12 +143,19 @@ static class Program
                         FolderRouteKind.Disk => ToCard(ReadDisk(route.Letter)),
                         _ => new("",null,"",Style:CardStyle.Blank)
                     };
+                } else if(DiskOverview.IsAction(binding.Action)) {
+                    var rank=DiskOverview.Rank(binding.Action);
+                    if(rank<0)d=DiskFolder.Summary(all,all.Length);
+                    else if(rank<lowest.Length) { renderedLetter=lowest[rank].Letter;d=ToCard(lowest[rank]); }
+                    else d=new("ДИСК",null,"НЕТ ДИСКА");
                 } else if(!snapshots.TryGetValue(binding.Action,out d!))continue;
-                string signature=$"{d.Style}/{d.AlertLevel}/{d.Label}/{d.Percent}/{d.Detail}/{d.RateValue}";
+                string signature=$"{d.Style}/{d.AlertLevel}/{d.Label}/{d.Percent}/{d.Detail}/{d.RateValue}/{renderedLetter}";
                 if(Last.TryGetValue(pair.Key,out var old)&&old==signature)continue;
                 var image="data:image/png;base64,"+Convert.ToBase64String(Render(d));
                 await Send(ws,new{ @event="setImage",context=pair.Key,payload=new{image,target=0}},ct);
+                if(!Visible.TryGetValue(pair.Key,out var afterSend)||afterSend!=binding)continue;
                 Last[pair.Key]=signature;
+                if(renderedLetter is char displayed)RenderedDisk[pair.Key]=displayed;else RenderedDisk.TryRemove(pair.Key,out _);
             }
         }finally{UpdateGate.Release();}
     }
@@ -153,7 +164,7 @@ static class Program
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(4));
         while(await timer.WaitForNextTickAsync(ct))await UpdateKeys(ws,ct);
     }
-    static async Task Receive(WebSocket ws,CancellationToken ct, Action<char>? openDisk=null,Func<char,DiskSnapshot>? readDisk=null)
+    static async Task Receive(WebSocket ws,CancellationToken ct, Action<char>? openDisk=null,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null)
     {
         openDisk ??= OpenDisk;
         var buffer=new byte[16384];
@@ -165,7 +176,7 @@ static class Program
             var device=root.TryGetProperty("device",out var dev)&&dev.ValueKind==JsonValueKind.String?dev.GetString()??"":"";
             if(ev.GetString()=="deviceDidDisconnect" && device.Length>0) {
                 foreach(var item in Visible.Where(p=>p.Value.Device==device).ToArray()){
-                    Visible.TryRemove(item.Key,out _);Last.TryRemove(item.Key,out _);
+                    Visible.TryRemove(item.Key,out _);Last.TryRemove(item.Key,out _);RenderedDisk.TryRemove(item.Key,out _);
                 }
                 Navigation.Reset(device);continue;
             }
@@ -174,26 +185,33 @@ static class Program
             if(ev.GetString()=="willDisappear"){
                 if(Visible.TryRemove(context,out var removed)&&DiskFolder.IsAction(removed.Action)&&
                    !Visible.Values.Any(x=>x.Device==removed.Device&&DiskFolder.IsAction(x.Action)))Navigation.Reset(removed.Device);
-                Last.TryRemove(context,out _);continue;
+                Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);continue;
             }
             if(ev.GetString() is not ("willAppear" or "keyDown" or "didReceiveSettings"))continue;
-            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null&&!DiskFolder.IsAction(action)))continue;
+            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null&&!DiskFolder.IsAction(action)&&!DiskOverview.IsAction(action)))continue;
             if(DiskFolder.IsAction(action)&&(string.IsNullOrWhiteSpace(device)||device.Length>512))continue;
             if(ev.GetString()=="keyDown") {
                 if(!Visible.TryGetValue(context,out var current)||current.Action!=action||current.Device!=device)continue;
                 if(GetLetter(action) is char letter)openDisk(letter);
+                else if(DiskOverview.Rank(action)>=0){
+                    // Открываем именно изображённый том, не пересчитываем рейтинг в момент клика.
+                    await UpdateGate.WaitAsync(ct);
+                    try {
+                        if(Visible.TryGetValue(context,out var stillVisible)&&stillVisible==current&&RenderedDisk.TryGetValue(context,out var displayed))openDisk(displayed);
+                    } finally {UpdateGate.Release();}
+                }
                 else if(DiskFolder.IsAction(action)){
                     var route=Navigation.Resolve(device,action);
                     if(route.Kind is FolderRouteKind.Summary or FolderRouteKind.Back){
                         Navigation.Toggle(device);Log($"folder {(route.Kind==FolderRouteKind.Summary?"opened":"closed")}");
-                        await UpdateKeys(ws,ct,readDisk);
+                        await UpdateKeys(ws,ct,readDisk,fixedLetters);
                     } else if(route.Kind==FolderRouteKind.Disk)openDisk(route.Letter);
                 }
                 continue;
             }
             // Обычные кнопки не переключаются вместе с папкой, а состояние папки разделено по устройствам.
-            if(ev.GetString()=="willAppear")Log(DiskFolder.IsAction(action)?$"visible folder action {action[DiskFolder.Prefix.Length..]}":GetLetter(action) is char disk?$"visible disk {disk}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
-            Visible[context]=new(action,device);Last.TryRemove(context,out _);await UpdateKeys(ws,ct,readDisk);
+            if(ev.GetString()=="willAppear")Log(DiskOverview.IsAction(action)?$"visible overview {action[DiskOverview.Prefix.Length..]}":DiskFolder.IsAction(action)?$"visible folder action {action[DiskFolder.Prefix.Length..]}":GetLetter(action) is char disk?$"visible disk {disk}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
+            Visible[context]=new(action,device);Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);await UpdateKeys(ws,ct,readDisk,fixedLetters);
         }
     }
     // Проверяем маршрутизацию, изоляцию устройств и реальные сообщения setImage
@@ -228,7 +246,9 @@ static class Program
         using var plugin=WebSocket.CreateFromStream(client.GetStream(),false,null,Timeout.InfiniteTimeSpan);
         using var host=WebSocket.CreateFromStream(server.GetStream(),true,null,Timeout.InfiniteTimeSpan);
         var opened=new ConcurrentQueue<char>();
-        var receive=Receive(plugin,ct,opened.Enqueue,c=>new DiskSnapshot(c,100L<<30,30L<<30,true));
+        var fixture=new ConcurrentDictionary<char,long>();
+        fixture['C']=30L<<30;fixture['E']=40L<<30;
+        var receive=Receive(plugin,ct,opened.Enqueue,c=>new DiskSnapshot(c,100L<<30,fixture.GetValueOrDefault(c,50L<<30),true),()=>new[]{'C','E'});
         async Task Emit(string evt,string action,string context,string device="a") {
             var bytes=JsonSerializer.SerializeToUtf8Bytes(new{@event=evt,action,context,device});
             await host.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,ct);
@@ -253,11 +273,28 @@ static class Program
             await Emit("keyDown",slot,"drive");
             await Emit("keyDown",DiskFolder.ToggleAction,"toggle");
             var collapsed=new[]{await ReadImage(),await ReadImage()}.ToDictionary(x=>x.Context,x=>x.Image);
-            return collapsed.TryGetValue("drive",out var blank)&&blank==hidden.Image&&collapsed.ContainsKey("toggle")&&
-                opened.TryDequeue(out var letter)&&letter=='C'&&opened.IsEmpty;
+            if(!collapsed.TryGetValue("drive",out var blank)||blank!=hidden.Image||!collapsed.ContainsKey("toggle")||
+                !opened.TryDequeue(out var letter)||letter!='C'||!opened.IsEmpty)return false;
+
+            // Сначала отображается C:, затем реальные данные изменяются, но клик должен открыть C: до обновления.
+            await Emit("willDisappear",DiskFolder.ToggleAction,"toggle");
+            await Emit("willDisappear",slot,"drive");
+            await Emit("willDisappear",DiskFolder.ToggleAction,"other","b");
+            await Emit("willAppear",DiskOverview.FirstAction,"rank");
+            var first=await ReadImage();
+            if(first.Context!="rank")return false;
+            fixture['E']=10L<<30;
+            await Emit("keyDown",DiskOverview.FirstAction,"rank");
+            await Emit("didReceiveSettings",DiskOverview.FirstAction,"rank");
+            var next=await ReadImage();
+            if(next.Context!="rank"||next.Image==first.Image||!opened.TryDequeue(out letter)||letter!='C')return false;
+            await Emit("keyDown",DiskOverview.FirstAction,"rank");
+            await Emit("willAppear",DiskOverview.SecondAction,"second");
+            var second=await ReadImage();
+            return second.Context=="second"&&opened.TryDequeue(out letter)&&letter=='E'&&opened.IsEmpty;
         } finally {
             cts.Cancel();try {await receive;}catch(OperationCanceledException){}catch(WebSocketException){}
-            Visible.Clear();Last.Clear();Navigation.Reset("a");Navigation.Reset("b");
+            Visible.Clear();Last.Clear();RenderedDisk.Clear();Navigation.Reset("a");Navigation.Reset("b");
         }
     }
     static async Task<int> Main(string[] args)
@@ -288,6 +325,15 @@ static class Program
             foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).Select(d=>DiskSnapshot.Read(d.Name[0]))){File.WriteAllBytes(Path.Combine(args[1],$"{d.Letter}.png"),Render(d));Console.WriteLine($"{d.Letter}: {d.Used}% used, {FreeText(d)}; available={d.Available}");}
             File.WriteAllBytes(Path.Combine(args[1],"offline.png"),Render(new DiskSnapshot('X',0,0,false)));
             if(!await FolderSelfTest(args[1]))return 8;
+            var ranks=DiskOverview.LowestFree(new[]{new DiskSnapshot('C',100,20,true),new DiskSnapshot('E',900,10,true),new DiskSnapshot('F',100,10,true),new DiskSnapshot('G',0,0,false)});
+            if(ranks.Length!=2||ranks[0].Letter!='E'||ranks[1].Letter!='F'||
+                DiskOverview.LowestFree(Array.Empty<DiskSnapshot>()).Length!=0)return 9;
+            var allDisks=DiskOverview.FixedLetters().Select(DiskSnapshot.Read).ToArray();
+            File.WriteAllBytes(Path.Combine(args[1],"all-disks.png"),Render(DiskFolder.Summary(allDisks,allDisks.Length)));
+            foreach(var (disk,index) in DiskOverview.LowestFree(allDisks).Select((disk,index)=>(disk,index)))
+                File.WriteAllBytes(Path.Combine(args[1],$"lowfree-{index+1}.png"),Render(disk));
+            File.WriteAllBytes(Path.Combine(args[1],"rank-default.png"),Render(new MetricCard("ДИСК",null,"ОЖИДАНИЕ")));
+            File.WriteAllBytes(Path.Combine(args[1],"all-disks-default.png"),Render(new MetricCard("ДИСКИ",null,"ОЖИДАНИЕ",Style:CardStyle.Folder)));
             return 0;
         }
         if(!int.TryParse(Arg(args,"-port"),out var port)||port is <1 or >65535||Arg(args,"-pluginUUID") is not string uuid||Arg(args,"-registerEvent") is not string registration)return 1;
