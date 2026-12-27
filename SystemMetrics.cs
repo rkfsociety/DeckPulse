@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 
-record MetricCard(string Label, int? Percent, string Detail);
+record MetricCard(string Label, int? Percent, string Detail, string? RateValue = null, bool IsRate = false);
 
 // Системные счётчики Windows: один замер на интервал, без отдельных процессов и внешних библиотек.
 sealed class SystemMetrics : IDisposable

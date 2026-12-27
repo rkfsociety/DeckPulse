@@ -32,7 +32,9 @@ static class Program
     private static readonly SemaphoreSlim SendGate = new(1);
     private static readonly SemaphoreSlim UpdateGate = new(1);
     private static readonly SystemMetrics SystemRead = new();
+    private static readonly NetworkMetrics NetworkRead = new();
     private const string SystemPrefix = "com.rkfsociety.deckpulse.system.";
+    private const string NetworkPrefix = "com.rkfsociety.deckpulse.network.";
     private static readonly string LogPath = Path.Combine(AppContext.BaseDirectory, "deckpulse.log");
     static void Log(string text) { try { File.AppendAllText(LogPath,$"{DateTimeOffset.Now:O} {text}\n"); } catch { } }
     static string? Arg(string[] args, string name) { int i=Array.IndexOf(args,name);return i>=0 && i+1<args.Length?args[i+1]:null; }
@@ -61,6 +63,7 @@ static class Program
     }
     static string FreeText(DiskSnapshot d) => d.Available ? $"{d.Free/1073741824d:0.#} GB FREE" : "OFFLINE";
     static bool IsSystem(string? action) => action is SystemPrefix+"cpu" or SystemPrefix+"ram" or SystemPrefix+"gpu";
+    static bool IsNetwork(string? action) => action is NetworkPrefix+"download" or NetworkPrefix+"upload";
     static MetricCard ToCard(DiskSnapshot d) => new($"{d.Letter}:",d.Available?d.Used:null,FreeText(d));
     static byte[] Render(DiskSnapshot d) => Render(ToCard(d));
     static byte[] Render(MetricCard d)
@@ -69,14 +72,14 @@ static class Program
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode=SmoothingMode.AntiAlias; g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         g.Clear(Color.FromArgb(12,18,28));
-        var accent = d.Percent is null ? Color.FromArgb(150,160,174) : d.Percent>=90 ? Color.FromArgb(255,87,105) : d.Percent>=80 ? Color.FromArgb(255,188,77) : Color.FromArgb(51,216,162);
+        var accent = d.IsRate && d.RateValue is not null ? (d.Label.EndsWith("↓",StringComparison.Ordinal) ? Color.FromArgb(74,203,255) : Color.FromArgb(186,134,255)) : d.Percent is null ? Color.FromArgb(150,160,174) : d.Percent>=90 ? Color.FromArgb(255,87,105) : d.Percent>=80 ? Color.FromArgb(255,188,77) : Color.FromArgb(51,216,162);
         using var brush = new SolidBrush(accent); using var text = new SolidBrush(Color.FromArgb(240,246,255)); using var muted = new SolidBrush(Color.FromArgb(162,177,197));
-        using var label = new Font("Segoe UI",22,FontStyle.Bold,GraphicsUnit.Pixel); using var big = new Font("Segoe UI",42,FontStyle.Bold,GraphicsUnit.Pixel); using var small = new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel);
+        using var label = new Font("Segoe UI",22,FontStyle.Bold,GraphicsUnit.Pixel); using var big = new Font("Segoe UI",d.RateValue is { Length: >4 } ? 32 : 42,FontStyle.Bold,GraphicsUnit.Pixel); using var small = new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel);
         using var center = new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};
         g.FillRectangle(brush,0,0,144,4);
         g.DrawString(d.Label,label,text,new RectangleF(0,7,144,28),center);
-        g.DrawString(d.Percent is int percent?$"{percent}%":"—",big,brush,new RectangleF(0,33,144,58),center);
-        using var rail = new SolidBrush(Color.FromArgb(37,49,65)); g.FillRectangle(rail,12,99,120,8);
+        g.DrawString(d.RateValue ?? (d.Percent is int percent?$"{percent}%":"—"),big,brush,new RectangleF(0,33,144,58),center);
+        using var rail = new SolidBrush(Color.FromArgb(37,49,65)); g.FillRectangle(rail,12,99,120,d.IsRate?2:8);
         if(d.Percent is int used)g.FillRectangle(brush,12,99,120*used/100f,8);
         g.DrawString(d.Detail,small,muted,new RectangleF(1,111,142,24),center);
         using var output=new MemoryStream(); bmp.Save(output,ImageFormat.Png);return output.ToArray();
@@ -95,10 +98,11 @@ static class Program
             foreach(var action in active.Select(p=>p.Value).Distinct()){
                 if(GetLetter(action) is char letter)snapshots[action]=ToCard(DiskSnapshot.Read(letter));
                 else if(IsSystem(action))snapshots[action]=SystemRead.Read(action[SystemPrefix.Length..]);
+                else if(IsNetwork(action))snapshots[action]=NetworkRead.Read(action[NetworkPrefix.Length..]);
             }
             foreach(var pair in active){
                 if(!Visible.TryGetValue(pair.Key,out var action)||action!=pair.Value||!snapshots.TryGetValue(action,out var d))continue;
-                string signature=$"{d.Label}/{d.Percent}/{d.Detail}";
+                string signature=$"{d.Label}/{d.Percent}/{d.Detail}/{d.RateValue}";
                 if(Last.TryGetValue(pair.Key,out var old)&&old==signature)continue;
                 var image="data:image/png;base64,"+Convert.ToBase64String(Render(d));
                 await Send(ws,new{ @event="setImage",context=pair.Key,payload=new{image,target=0}},ct);
@@ -122,12 +126,12 @@ static class Program
             var context=cx.GetString();if(string.IsNullOrEmpty(context)||context.Length>512)continue;
             if(ev.GetString()=="willDisappear"){Visible.TryRemove(context,out _);Last.TryRemove(context,out _);continue;}
             if(ev.GetString() is not ("willAppear" or "keyDown" or "didReceiveSettings"))continue;
-            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&GetLetter(action) is null))continue;
+            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null))continue;
             if(ev.GetString()=="keyDown") {
                 if(Visible.TryGetValue(context,out var current) && current==action && GetLetter(action) is char letter) OpenDisk(letter);
                 continue;
             }
-            if(ev.GetString()=="willAppear")Log(GetLetter(action) is char disk?$"visible disk {disk}":$"visible {action[SystemPrefix.Length..]}");
+            if(ev.GetString()=="willAppear")Log(GetLetter(action) is char disk?$"visible disk {disk}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
             Visible[context]=action;Last.TryRemove(context,out _);await UpdateKeys(ws,ct);
         }
     }
@@ -150,6 +154,12 @@ static class Program
                 foreach(var reading in readings)File.WriteAllBytes(Path.Combine(args[1],reading.Label+".png"),Render(reading));
                 File.WriteAllText(Path.Combine(args[1],"system-metrics.json"),JsonSerializer.Serialize(readings));
             }
+            var net=NetworkMetrics.Delta(100,50,1100,550,2);
+            if(net is null||net.Value.Down!=4000||net.Value.Up!=2000||NetworkMetrics.Delta(100,50,99,550,2)!=null||NetworkMetrics.Delta(100,50,1100,550,0)!=null||NetworkMetrics.FormatRate(2500000)!=("2.5","Mbps"))return 7;
+            var network=new NetworkMetrics();_=network.Read("download");await Task.Delay(1100);
+            var networkCards=new[]{network.Read("download"),network.Read("upload")};
+            File.WriteAllBytes(Path.Combine(args[1],"download.png"),Render(networkCards[0]));File.WriteAllBytes(Path.Combine(args[1],"upload.png"),Render(networkCards[1]));
+            File.WriteAllText(Path.Combine(args[1],"network-metrics.json"),JsonSerializer.Serialize(networkCards));
             foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).Select(d=>DiskSnapshot.Read(d.Name[0]))){File.WriteAllBytes(Path.Combine(args[1],$"{d.Letter}.png"),Render(d));Console.WriteLine($"{d.Letter}: {d.Used}% used, {FreeText(d)}; available={d.Available}");}
             File.WriteAllBytes(Path.Combine(args[1],"offline.png"),Render(new DiskSnapshot('X',0,0,false)));return 0;
         }

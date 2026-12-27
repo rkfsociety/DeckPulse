@@ -7,7 +7,7 @@
   "Description": "Локальный мониторинг дисков Windows",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.2.0",
+  "Version": "0.3.0",
   "OS": [
     {
       "Platform": "windows",
@@ -169,6 +169,44 @@
       "SupportedInMultiActions": false,
       "Tooltip": "Максимальная загрузка движка GPU по счётчикам Windows",
       "UUID": "com.rkfsociety.deckpulse.system.gpu"
+    },
+    {
+      "Icon": "images/download.png",
+      "Name": "Скачивание",
+      "States": [
+        {
+          "Image": "images/download.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Входящий трафик активного сетевого подключения",
+      "UUID": "com.rkfsociety.deckpulse.network.download"
+    },
+    {
+      "Icon": "images/upload.png",
+      "Name": "Отправка",
+      "States": [
+        {
+          "Image": "images/upload.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Исходящий трафик активного сетевого подключения",
+      "UUID": "com.rkfsociety.deckpulse.network.upload"
     }
   ]
 }
