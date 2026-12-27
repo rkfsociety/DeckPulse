@@ -7,7 +7,7 @@
   "Description": "Локальный мониторинг дисков Windows",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.3.0",
+  "Version": "0.4.0",
   "OS": [
     {
       "Platform": "windows",
@@ -207,6 +207,114 @@
       "SupportedInMultiActions": false,
       "Tooltip": "Исходящий трафик активного сетевого подключения",
       "UUID": "com.rkfsociety.deckpulse.network.upload"
+    },
+    {
+      "Icon": "images/folder.png",
+      "Name": "Диски / Назад",
+      "States": [
+        {
+          "Image": "images/folder.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Суммарная заполненность пяти томов. Нажмите для открытия или закрытия папки DeckPulse.",
+      "UUID": "com.rkfsociety.deckpulse.folder.toggle"
+    },
+    {
+      "Icon": "images/blank.png",
+      "Name": "Папка: диск C:",
+      "States": [
+        {
+          "Image": "images/blank.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Том виден внутри виртуальной папки DeckPulse; вне папки клавиша пустая.",
+      "UUID": "com.rkfsociety.deckpulse.folder.slot.c"
+    },
+    {
+      "Icon": "images/blank.png",
+      "Name": "Папка: диск E:",
+      "States": [
+        {
+          "Image": "images/blank.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Том виден внутри виртуальной папки DeckPulse; вне папки клавиша пустая.",
+      "UUID": "com.rkfsociety.deckpulse.folder.slot.e"
+    },
+    {
+      "Icon": "images/blank.png",
+      "Name": "Папка: диск F:",
+      "States": [
+        {
+          "Image": "images/blank.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Том виден внутри виртуальной папки DeckPulse; вне папки клавиша пустая.",
+      "UUID": "com.rkfsociety.deckpulse.folder.slot.f"
+    },
+    {
+      "Icon": "images/blank.png",
+      "Name": "Папка: диск G:",
+      "States": [
+        {
+          "Image": "images/blank.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Том виден внутри виртуальной папки DeckPulse; вне папки клавиша пустая.",
+      "UUID": "com.rkfsociety.deckpulse.folder.slot.g"
+    },
+    {
+      "Icon": "images/blank.png",
+      "Name": "Папка: диск H:",
+      "States": [
+        {
+          "Image": "images/blank.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Том виден внутри виртуальной папки DeckPulse; вне папки клавиша пустая.",
+      "UUID": "com.rkfsociety.deckpulse.folder.slot.h"
     }
   ]
 }
