@@ -1,0 +1,8 @@
+/bin/
+/obj/
+/publish/
+/preview/
+/artifacts/
+/com.rkfsociety.deckpulse.sdPlugin/plugin/
+*.user
+*.log

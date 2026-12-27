@@ -1,0 +1,117 @@
+{
+  "SDKVersion": 1,
+  "Author": "RKFSOCIETY",
+  "Name": "DeckPulse",
+  "Icon": "images/deckpulse",
+  "CodePath": "plugin/DeckPulse.exe",
+  "Description": "Локальный мониторинг дисков Windows",
+  "Category": "DeckPulse",
+  "CategoryIcon": "images/deckpulse.png",
+  "Version": "0.1.1",
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "2.9"
+  },
+  "Actions": [
+    {
+      "Icon": "images/C.png",
+      "Name": "Диск C:",
+      "States": [
+        {
+          "Image": "images/C.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Заполнение и свободное место. Нажмите, чтобы открыть диск в Проводнике.",
+      "UUID": "com.rkfsociety.deckpulse.disk.c"
+    },
+    {
+      "Icon": "images/E.png",
+      "Name": "Диск E:",
+      "States": [
+        {
+          "Image": "images/E.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Заполнение и свободное место. Нажмите, чтобы открыть диск в Проводнике.",
+      "UUID": "com.rkfsociety.deckpulse.disk.e"
+    },
+    {
+      "Icon": "images/F.png",
+      "Name": "Диск F:",
+      "States": [
+        {
+          "Image": "images/F.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Заполнение и свободное место. Нажмите, чтобы открыть диск в Проводнике.",
+      "UUID": "com.rkfsociety.deckpulse.disk.f"
+    },
+    {
+      "Icon": "images/G.png",
+      "Name": "Диск G:",
+      "States": [
+        {
+          "Image": "images/G.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Заполнение и свободное место. Нажмите, чтобы открыть диск в Проводнике.",
+      "UUID": "com.rkfsociety.deckpulse.disk.g"
+    },
+    {
+      "Icon": "images/H.png",
+      "Name": "Диск H:",
+      "States": [
+        {
+          "Image": "images/H.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Заполнение и свободное место. Нажмите, чтобы открыть диск в Проводнике.",
+      "UUID": "com.rkfsociety.deckpulse.disk.h"
+    }
+  ]
+}
