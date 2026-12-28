@@ -4,10 +4,10 @@
   "Name": "DeckPulse",
   "Icon": "images/deckpulse",
   "CodePath": "plugin/DeckPulse.exe",
-  "Description": "Локальный мониторинг дисков Windows",
+  "Description": "Локальный мониторинг Windows и остатков лимитов Codex",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.5.0",
+  "Version": "0.6.0",
   "OS": [
     {
       "Platform": "windows",
@@ -369,6 +369,44 @@
       "SupportedInMultiActions": false,
       "Tooltip": "Второй локальный диск по минимальному свободному объёму. Нажмите для открытия показанного тома.",
       "UUID": "com.rkfsociety.deckpulse.disk.lowfree.2"
+    },
+    {
+      "Icon": "images/codex-limit-default.png",
+      "Name": "Codex · 5 часов",
+      "States": [
+        {
+          "Image": "images/codex-limit-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Остаток пятичасового лимита Codex (локальный снимок LIMORA).",
+      "UUID": "com.rkfsociety.deckpulse.codex.five_hour"
+    },
+    {
+      "Icon": "images/codex-limit-default.png",
+      "Name": "Codex · Неделя",
+      "States": [
+        {
+          "Image": "images/codex-limit-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Остаток недельного лимита Codex (локальный снимок LIMORA).",
+      "UUID": "com.rkfsociety.deckpulse.codex.weekly"
     }
   ]
 }

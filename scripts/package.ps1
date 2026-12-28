@@ -19,6 +19,8 @@ $plugin = Join-Path $staging $name
 New-Item -ItemType Directory -Path (Join-Path $plugin 'plugin') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "$name/manifest.json") -Destination $plugin
 Copy-Item -LiteralPath (Join-Path $root "$name/images") -Destination $plugin -Recurse
+# Начальное изображение совпадает с серым состоянием живой карточки; бинарник генерируется самопроверкой.
+Copy-Item -LiteralPath (Join-Path $preview 'codex-limit-default.png') -Destination (Join-Path $plugin 'images')
 foreach($file in @('DeckPulse.exe','DeckPulse.dll','DeckPulse.deps.json','DeckPulse.runtimeconfig.json')) { Copy-Item -LiteralPath (Join-Path $publish $file) -Destination (Join-Path $plugin 'plugin') }
 $zip = Join-Path $artifacts "$name.zip"
 Compress-Archive -LiteralPath $plugin -DestinationPath $zip -Force

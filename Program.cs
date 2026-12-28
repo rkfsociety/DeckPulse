@@ -106,6 +106,38 @@ static class Program
         g.DrawString(d.Detail,small,muted,new RectangleF(1,111,142,24),center);
         return Png(bmp);
     }
+    // Остаток округляется вниз: даже доля меньше единицы не обещает лишний процент.
+    // Цвет и длина дуги рассчитываются из исходного значения без округления.
+    static string CodexText(decimal? remaining) => remaining.HasValue
+        ? decimal.Floor(remaining.Value).ToString(CultureInfo.InvariantCulture) : "—";
+    static Color CodexColor(decimal? remaining, bool weekly) => remaining is null ? Color.FromArgb(150,160,174)
+        : remaining <= 5 ? Color.FromArgb(255,87,105)
+        : remaining < 10 ? Color.FromArgb(255,137,55)
+        : remaining < 20 ? Color.FromArgb(255,211,74)
+        : weekly ? Color.FromArgb(76,226,169) : Color.FromArgb(74,203,255);
+    static byte[] RenderCodexLimit(decimal? remaining, bool weekly)
+    {
+        using var bmp = new Bitmap(144,144,PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.Clear(Color.FromArgb(12,18,28));
+        var accent = CodexColor(remaining, weekly);
+        var bounds = new RectangleF(16,16,112,112);
+        using var track = new Pen(remaining is null ? accent : Color.FromArgb(37,49,65), 10);
+        g.DrawEllipse(track,bounds);
+        // Плоские концы не добавляют визуальный остаток при малых значениях.
+        if (remaining is > 0) {
+            using var arc = new Pen(accent, 10) { StartCap=LineCap.Flat, EndCap=LineCap.Flat };
+            if (remaining == 100) g.DrawEllipse(arc,bounds);
+            else g.DrawArc(arc,bounds,-90, (float)(remaining.Value * 3.6m));
+        }
+        using var digits = new Font("Segoe UI", remaining == 100 ? 48 : 54, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var brush = new SolidBrush(accent);
+        using var center = new StringFormat { Alignment=StringAlignment.Center, LineAlignment=StringAlignment.Center };
+        g.DrawString(CodexText(remaining),digits,brush,new RectangleF(16,16,112,112),center);
+        return Png(bmp);
+    }
     static byte[] Png(Bitmap bmp) { using var output=new MemoryStream(); bmp.Save(output,ImageFormat.Png);return output.ToArray(); }
     static async Task Send(WebSocket ws,object value,CancellationToken ct)
     {
@@ -113,7 +145,7 @@ static class Program
         try {if(ws.State==WebSocketState.Open) await ws.SendAsync(raw,WebSocketMessageType.Text,true,ct);} finally{SendGate.Release();}
     }
     // Только реальные, видимые кнопки. Один замер на том за цикл.
-    static async Task UpdateKeys(WebSocket ws,CancellationToken ct,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null)
+    static async Task UpdateKeys(WebSocket ws,CancellationToken ct,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null,Func<CodexLimitSnapshot>? readCodex=null)
     {
         readDisk ??= DiskSnapshot.Read;
         fixedLetters ??= DiskOverview.FixedLetters;
@@ -132,8 +164,22 @@ static class Program
             }
             DiskSnapshot[] all=active.Any(p=>DiskOverview.IsAction(p.Value.Action))?fixedLetters().Select(ReadDisk).ToArray():Array.Empty<DiskSnapshot>();
             var lowest=DiskOverview.LowestFree(all);
+            var codex = active.Any(p => CodexLimitSnapshot.IsAction(p.Value.Action))
+                ? (readCodex ?? CodexLimitSnapshot.Read)() : CodexLimitSnapshot.Unavailable;
             foreach(var pair in active){
                 if(!Visible.TryGetValue(pair.Key,out var binding)||binding!=pair.Value)continue;
+                if (CodexLimitSnapshot.IsAction(binding.Action)) {
+                    var remaining = codex.ForAction(binding.Action);
+                    string codexSignature = $"codex/{binding.Action}/{remaining?.ToString(CultureInfo.InvariantCulture) ?? "-"}";
+                    if (Last.TryGetValue(pair.Key,out var previous) && previous==codexSignature) continue;
+                    bool weekly = binding.Action == CodexLimitSnapshot.WeeklyAction;
+                    var codexImage = "data:image/png;base64," + Convert.ToBase64String(RenderCodexLimit(remaining,weekly));
+                    await Send(ws,new{ @event="setImage",context=pair.Key,payload=new{image=codexImage,target=0}},ct);
+                    if (!Visible.TryGetValue(pair.Key,out var afterCodexSend) || afterCodexSend!=binding) continue;
+                    Last[pair.Key]=codexSignature;
+                    RenderedDisk.TryRemove(pair.Key,out _);
+                    continue;
+                }
                 MetricCard d;char? renderedLetter=null;
                 if(DiskFolder.IsAction(binding.Action)) {
                     var route=Navigation.Resolve(binding.Device,binding.Action);
@@ -164,7 +210,7 @@ static class Program
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(4));
         while(await timer.WaitForNextTickAsync(ct))await UpdateKeys(ws,ct);
     }
-    static async Task Receive(WebSocket ws,CancellationToken ct, Action<char>? openDisk=null,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null)
+    static async Task Receive(WebSocket ws,CancellationToken ct, Action<char>? openDisk=null,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null,Func<CodexLimitSnapshot>? readCodex=null)
     {
         openDisk ??= OpenDisk;
         var buffer=new byte[16384];
@@ -188,7 +234,7 @@ static class Program
                 Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);continue;
             }
             if(ev.GetString() is not ("willAppear" or "keyDown" or "didReceiveSettings"))continue;
-            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null&&!DiskFolder.IsAction(action)&&!DiskOverview.IsAction(action)))continue;
+            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null&&!DiskFolder.IsAction(action)&&!DiskOverview.IsAction(action)&&!CodexLimitSnapshot.IsAction(action)))continue;
             if(DiskFolder.IsAction(action)&&(string.IsNullOrWhiteSpace(device)||device.Length>512))continue;
             if(ev.GetString()=="keyDown") {
                 if(!Visible.TryGetValue(context,out var current)||current.Action!=action||current.Device!=device)continue;
@@ -204,14 +250,14 @@ static class Program
                     var route=Navigation.Resolve(device,action);
                     if(route.Kind is FolderRouteKind.Summary or FolderRouteKind.Back){
                         Navigation.Toggle(device);Log($"folder {(route.Kind==FolderRouteKind.Summary?"opened":"closed")}");
-                        await UpdateKeys(ws,ct,readDisk,fixedLetters);
+                        await UpdateKeys(ws,ct,readDisk,fixedLetters,readCodex);
                     } else if(route.Kind==FolderRouteKind.Disk)openDisk(route.Letter);
                 }
                 continue;
             }
             // Обычные кнопки не переключаются вместе с папкой, а состояние папки разделено по устройствам.
-            if(ev.GetString()=="willAppear")Log(DiskOverview.IsAction(action)?$"visible overview {action[DiskOverview.Prefix.Length..]}":DiskFolder.IsAction(action)?$"visible folder action {action[DiskFolder.Prefix.Length..]}":GetLetter(action) is char disk?$"visible disk {disk}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
-            Visible[context]=new(action,device);Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);await UpdateKeys(ws,ct,readDisk,fixedLetters);
+            if(ev.GetString()=="willAppear")Log(DiskOverview.IsAction(action)?$"visible overview {action[DiskOverview.Prefix.Length..]}":DiskFolder.IsAction(action)?$"visible folder action {action[DiskFolder.Prefix.Length..]}":GetLetter(action) is char disk?$"visible disk {disk}":CodexLimitSnapshot.IsAction(action)?$"visible codex {action[CodexLimitSnapshot.Prefix.Length..]}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
+            Visible[context]=new(action,device);Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);await UpdateKeys(ws,ct,readDisk,fixedLetters,readCodex);
         }
     }
     // Проверяем маршрутизацию, изоляцию устройств и реальные сообщения setImage
@@ -248,7 +294,12 @@ static class Program
         var opened=new ConcurrentQueue<char>();
         var fixture=new ConcurrentDictionary<char,long>();
         fixture['C']=30L<<30;fixture['E']=40L<<30;
-        var receive=Receive(plugin,ct,opened.Enqueue,c=>new DiskSnapshot(c,100L<<30,fixture.GetValueOrDefault(c,50L<<30),true),()=>new[]{'C','E'});
+        var codexFixture = new CodexLimitSnapshot(75.5m, 42m);
+        int codexReads = 0;
+        var receive=Receive(plugin,ct,opened.Enqueue,c=>new DiskSnapshot(c,100L<<30,fixture.GetValueOrDefault(c,50L<<30),true),()=>new[]{'C','E'},()=>{
+            Interlocked.Increment(ref codexReads);
+            return Volatile.Read(ref codexFixture);
+        });
         async Task Emit(string evt,string action,string context,string device="a") {
             var bytes=JsonSerializer.SerializeToUtf8Bytes(new{@event=evt,action,context,device});
             await host.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,ct);
@@ -291,11 +342,100 @@ static class Program
             await Emit("keyDown",DiskOverview.FirstAction,"rank");
             await Emit("willAppear",DiskOverview.SecondAction,"second");
             var second=await ReadImage();
-            return second.Context=="second"&&opened.TryDequeue(out letter)&&letter=='E'&&opened.IsEmpty;
+            if (second.Context!="second"||!opened.TryDequeue(out letter)||letter!='E'||!opened.IsEmpty||Volatile.Read(ref codexReads)!=0) return false;
+
+            // Оба действия используют один снимок за цикл и не управляют компьютером при нажатии.
+            await Emit("willAppear",CodexLimitSnapshot.FiveHourAction,"codex5");
+            var five = await ReadImage();
+            if (five.Context!="codex5" || five.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(75.5m,false)) || Volatile.Read(ref codexReads)!=1) return false;
+            await Emit("willAppear",CodexLimitSnapshot.WeeklyAction,"codexWeek");
+            var week = await ReadImage();
+            if (week.Context!="codexWeek" || week.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(42m,true)) || Volatile.Read(ref codexReads)!=2) return false;
+            Volatile.Write(ref codexFixture,new CodexLimitSnapshot(0m,null));
+            await Emit("didReceiveSettings",CodexLimitSnapshot.WeeklyAction,"codexWeek");
+            var limitUpdate = new[]{await ReadImage(),await ReadImage()}.ToDictionary(x=>x.Context,x=>x.Image);
+            if (Volatile.Read(ref codexReads)!=3 ||
+                !limitUpdate.TryGetValue("codex5",out var exhausted) || exhausted!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(0m,false)) ||
+                !limitUpdate.TryGetValue("codexWeek",out var missing) || missing!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(null,true))) return false;
+            await Emit("keyDown",CodexLimitSnapshot.FiveHourAction,"codex5");
+            await Emit("keyDown",CodexLimitSnapshot.WeeklyAction,"codexWeek");
+            await Emit("willDisappear",CodexLimitSnapshot.FiveHourAction,"codex5");
+            await Emit("willDisappear",CodexLimitSnapshot.WeeklyAction,"codexWeek");
+            await Emit("didReceiveSettings",DiskOverview.FirstAction,"rank");
+            var rankAfter = await ReadImage();
+            return rankAfter.Context=="rank" && opened.IsEmpty && Volatile.Read(ref codexReads)==3;
         } finally {
             cts.Cancel();try {await receive;}catch(OperationCanceledException){}catch(WebSocketException){}
             Visible.Clear();Last.Clear();RenderedDisk.Clear();Navigation.Reset("a");Navigation.Reset("b");
         }
+    }
+    // Проверяем контракт LIMORA на полностью вымышленных снимках, не читая данные пользователя.
+    static bool CodexLimitSelfTest(string output)
+    {
+        var now = new DateTimeOffset(2026,12,28,12,0,0,TimeSpan.Zero);
+        byte[] Fixture(object windows, DateTimeOffset timestamp, int schema=1, string state="ready", string? timeText=null)
+            => JsonSerializer.SerializeToUtf8Bytes(new { schema, observed_at_utc=timeText ?? timestamp.ToString("O",CultureInfo.InvariantCulture), state, windows });
+        var complete = new { five_hour=new {remaining_percent=0m}, weekly=new {remaining_percent=100m} };
+        var good = Fixture(complete,now);
+        if (CodexLimitSnapshot.Parse(good,now)!=new CodexLimitSnapshot(0m,100m) ||
+            CodexLimitSnapshot.Parse(Fixture(new {five_hour=new {remaining_percent=0.25m}},now),now)!=new CodexLimitSnapshot(0.25m,null) ||
+            CodexLimitSnapshot.Parse(Fixture(new {weekly=new {remaining_percent=19.99m}},now),now)!=new CodexLimitSnapshot(null,19.99m) ||
+            CodexLimitSnapshot.Parse(Fixture(new {five_hour=new {remaining_percent=-1},weekly=new {remaining_percent=44}},now),now)!=new CodexLimitSnapshot(null,44m) ||
+            CodexLimitSnapshot.Parse(Fixture(new {five_hour=new {remaining_percent="99"},weekly=new {remaining_percent=101}},now),now)!=CodexLimitSnapshot.Unavailable ||
+            CodexLimitSnapshot.Parse(Fixture(complete,now.AddSeconds(30)),now)!=new CodexLimitSnapshot(0m,100m) ||
+            CodexLimitSnapshot.Parse(Fixture(complete,now.AddMinutes(-6)),now)!=new CodexLimitSnapshot(0m,100m) ||
+            CodexLimitSnapshot.Parse(Fixture(complete,now,timeText:"2026-12-28T12:00:00Z"),now)!=new CodexLimitSnapshot(0m,100m))
+            return false;
+        foreach (var invalid in new[] {
+            Fixture(complete,now.AddSeconds(31)), Fixture(complete,now.AddMinutes(-6).AddSeconds(-1)),
+            Fixture(complete,now,0), Fixture(complete,now,2), Fixture(complete,now,state:"unavailable"),
+            Fixture(complete,now,state:"unknown"), Fixture(complete,now,timeText:"2026-12-28T12:00:00"),
+            Fixture(complete,now,timeText:"2026-12-28T12:00:00+02:00"), Encoding.UTF8.GetBytes("{"),
+            Encoding.UTF8.GetBytes("null"), Encoding.UTF8.GetBytes("{}"), new byte[CodexLimitSnapshot.MaxBytes+1],
+            Encoding.UTF8.GetBytes("{\"schema\":1,\"schema\":2,\"state\":\"ready\"}")
+        }) if (CodexLimitSnapshot.Parse(invalid,now)!=CodexLimitSnapshot.Unavailable) return false;
+        var fixturePath = Path.Combine(output,$"codex-limit-test-{Guid.NewGuid():N}.json");
+        try {
+            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=CodexLimitSnapshot.Unavailable) return false;
+            File.WriteAllBytes(fixturePath,good);
+            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=new CodexLimitSnapshot(0m,100m)) return false;
+            File.WriteAllBytes(fixturePath,Encoding.UTF8.GetBytes("{"));
+            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=CodexLimitSnapshot.Unavailable) return false;
+            File.WriteAllBytes(fixturePath,new byte[CodexLimitSnapshot.MaxBytes+1]);
+            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=CodexLimitSnapshot.Unavailable) return false;
+        } finally { File.Delete(fixturePath); }
+        var cases = new (string Name, decimal? Remaining, bool Weekly, Color Accent, string Text)[] {
+            ("codex-limit-default",null,false,Color.FromArgb(150,160,174),"—"),
+            ("codex-five-hour-100",100m,false,Color.FromArgb(74,203,255),"100"),
+            ("codex-weekly-100",100m,true,Color.FromArgb(76,226,169),"100"),
+            ("codex-five-hour-25",25.5m,false,Color.FromArgb(74,203,255),"25"),
+            ("codex-weekly-20",20m,true,Color.FromArgb(76,226,169),"20"),
+            ("codex-five-hour-yellow",19.99m,false,Color.FromArgb(255,211,74),"19"),
+            ("codex-weekly-10",10m,true,Color.FromArgb(255,211,74),"10"),
+            ("codex-weekly-orange",9.99m,true,Color.FromArgb(255,137,55),"9"),
+            ("codex-five-hour-5-1",5.1m,false,Color.FromArgb(255,137,55),"5"),
+            ("codex-five-hour-red",5m,false,Color.FromArgb(255,87,105),"5"),
+            ("codex-weekly-tiny",0.25m,true,Color.FromArgb(255,87,105),"0"),
+            ("codex-five-hour-zero",0m,false,Color.FromArgb(255,87,105),"0")
+        };
+        foreach (var item in cases) {
+            if (CodexColor(item.Remaining,item.Weekly)!=item.Accent || CodexText(item.Remaining)!=item.Text) return false;
+            byte[] png = RenderCodexLimit(item.Remaining,item.Weekly);
+            File.WriteAllBytes(Path.Combine(output,item.Name+".png"),png);
+            using var stream = new MemoryStream(png);
+            using var image = new Bitmap(stream);
+            if (image.Width!=144 || image.Height!=144) return false;
+            // Внутри окружности действительно есть цифры нужного цвета, а не только выбранный параметр.
+            bool digit = false;
+            for (int y=42;y<102 && !digit;y++) for (int x=42;x<102;x++)
+                if (image.GetPixel(x,y).ToArgb()==item.Accent.ToArgb()) { digit=true; break; }
+            if (!digit) return false;
+            if (item.Remaining==100 && image.GetPixel(128,72).ToArgb()!=item.Accent.ToArgb()) return false;
+            if (item.Remaining==0 && image.GetPixel(128,72).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
+            if (item.Remaining==25.5m && (image.GetPixel(111,32).ToArgb()!=item.Accent.ToArgb() ||
+                image.GetPixel(32,111).ToArgb()!=Color.FromArgb(37,49,65).ToArgb())) return false;
+        }
+        return true;
     }
     static async Task<int> Main(string[] args)
     {
@@ -324,6 +464,7 @@ static class Program
             File.WriteAllText(Path.Combine(args[1],"network-metrics.json"),JsonSerializer.Serialize(networkCards));
             foreach(var d in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).Select(d=>DiskSnapshot.Read(d.Name[0]))){File.WriteAllBytes(Path.Combine(args[1],$"{d.Letter}.png"),Render(d));Console.WriteLine($"{d.Letter}: {d.Used}% used, {FreeText(d)}; available={d.Available}");}
             File.WriteAllBytes(Path.Combine(args[1],"offline.png"),Render(new DiskSnapshot('X',0,0,false)));
+            if(!CodexLimitSelfTest(args[1]))return 10;
             if(!await FolderSelfTest(args[1]))return 8;
             var ranks=DiskOverview.LowestFree(new[]{new DiskSnapshot('C',100,20,true),new DiskSnapshot('E',900,10,true),new DiskSnapshot('F',100,10,true),new DiskSnapshot('G',0,0,false)});
             if(ranks.Length!=2||ranks[0].Letter!='E'||ranks[1].Letter!='F'||
