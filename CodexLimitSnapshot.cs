@@ -1,23 +1,67 @@
 using System.Globalization;
 using System.Text.Json;
 
-// Единый снимок только двух локальных окон. Отсутствие значения не равно нулевому остатку.
-internal sealed record CodexLimitSnapshot(decimal? FiveHour, decimal? Weekly)
+internal enum LimitProvider { Codex, Gemini, Claude }
+
+// Снимок двух окон одного провайдера. Отсутствие значения не равно нулевому остатку.
+internal sealed record ProviderLimitSnapshot(decimal? FiveHour, decimal? Weekly)
 {
-    internal const string Prefix = "com.rkfsociety.deckpulse.codex.";
-    internal const string FiveHourAction = Prefix + "five_hour";
-    internal const string WeeklyAction = Prefix + "weekly";
-    internal const int MaxBytes = 4096;
-    internal static readonly CodexLimitSnapshot Unavailable = new(null, null);
+    internal static readonly ProviderLimitSnapshot Unavailable = new(null, null);
+}
+
+// Единый локальный снимок лимитов LIMORA для Codex, Gemini и Claude / GPT.
+// Сохраняет совместимость со старым форматом LIMORA (только верхнеуровневый Codex)
+// и со старыми отдельными UUID-действиями Codex.
+internal sealed record LimoraLimitsSnapshot(
+    ProviderLimitSnapshot Codex,
+    ProviderLimitSnapshot Gemini,
+    ProviderLimitSnapshot Claude)
+{
+    internal const string LegacyPrefix = "com.rkfsociety.deckpulse.codex.";
+    internal const string FiveHourAction = LegacyPrefix + "five_hour";
+    internal const string WeeklyAction = LegacyPrefix + "weekly";
+
+    internal const string ProviderPrefix = "com.rkfsociety.deckpulse.limits.";
+    internal const string CodexAction = ProviderPrefix + "codex";
+    internal const string GeminiAction = ProviderPrefix + "gemini";
+    internal const string ClaudeAction = ProviderPrefix + "claude";
+
+    internal const int MaxBytes = 8192;
+    internal static readonly LimoraLimitsSnapshot Unavailable = new(
+        ProviderLimitSnapshot.Unavailable,
+        ProviderLimitSnapshot.Unavailable,
+        ProviderLimitSnapshot.Unavailable);
+
     private static readonly string[] UtcFormats = {
         "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
         "yyyy-MM-dd'T'HH:mm:sszzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"
     };
 
-    internal static bool IsAction(string? action) => action is FiveHourAction or WeeklyAction;
-    internal decimal? ForAction(string action) => action == FiveHourAction ? FiveHour : action == WeeklyAction ? Weekly : null;
+    internal static bool IsLegacyAction(string? action) => action is FiveHourAction or WeeklyAction;
 
-    internal static CodexLimitSnapshot Read()
+    internal static bool TryGetProvider(string? action, out LimitProvider provider)
+    {
+        switch (action) {
+            case CodexAction: provider = LimitProvider.Codex; return true;
+            case GeminiAction: provider = LimitProvider.Gemini; return true;
+            case ClaudeAction: provider = LimitProvider.Claude; return true;
+            default: provider = default; return false;
+        }
+    }
+
+    internal static bool IsAction(string? action) => IsLegacyAction(action) || TryGetProvider(action, out _);
+
+    internal ProviderLimitSnapshot ForProvider(LimitProvider provider) => provider switch {
+        LimitProvider.Codex => Codex,
+        LimitProvider.Gemini => Gemini,
+        LimitProvider.Claude => Claude,
+        _ => ProviderLimitSnapshot.Unavailable
+    };
+
+    internal decimal? ForLegacyAction(string action) =>
+        action == FiveHourAction ? Codex.FiveHour : action == WeeklyAction ? Codex.Weekly : null;
+
+    internal static LimoraLimitsSnapshot Read()
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root) || root.StartsWith(@"\\", StringComparison.Ordinal))
@@ -27,7 +71,7 @@ internal sealed record CodexLimitSnapshot(decimal? FiveHour, decimal? Weekly)
 
     // Читаем один ограниченный файл; разрешаем атомарную замену поставщиком.
     // Повреждённые или недоступные данные никогда не подменяем прошлым снимком.
-    internal static CodexLimitSnapshot ReadFile(string path, DateTimeOffset now)
+    internal static LimoraLimitsSnapshot ReadFile(string path, DateTimeOffset now)
     {
         try {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -44,7 +88,7 @@ internal sealed record CodexLimitSnapshot(decimal? FiveHour, decimal? Weekly)
           catch (UnauthorizedAccessException) { return Unavailable; }
     }
 
-    internal static CodexLimitSnapshot Parse(ReadOnlyMemory<byte> bytes, DateTimeOffset now)
+    internal static LimoraLimitsSnapshot Parse(ReadOnlyMemory<byte> bytes, DateTimeOffset now)
     {
         if (bytes.Length is <= 0 or > MaxBytes) return Unavailable;
         // UTF-8 BOM допустим у некоторых локальных средств записи JSON.
@@ -55,19 +99,39 @@ internal sealed record CodexLimitSnapshot(decimal? FiveHour, decimal? Weekly)
             var root = doc.RootElement;
             if (!UniqueObject(root)
                 || !root.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.Number
-                || !schema.TryGetInt32(out var version) || version != 1
-                || !root.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String
-                || state.GetString() != "ready"
-                || !root.TryGetProperty("observed_at_utc", out var observed) || observed.ValueKind != JsonValueKind.String
-                || !TryUtc(observed.GetString(), out var timestamp))
+                || !schema.TryGetInt32(out var version) || version != 1)
                 return Unavailable;
-            var age = now - timestamp;
-            if (age < TimeSpan.FromSeconds(-30) || age > TimeSpan.FromMinutes(6))
-                return Unavailable;
-            if (!root.TryGetProperty("windows", out var windows) || !UniqueObject(windows))
-                return Unavailable;
-            return new(ReadWindow(windows, "five_hour"), ReadWindow(windows, "weekly"));
+
+            if (root.TryGetProperty("providers", out var providers)) {
+                if (!UniqueObject(providers)) return Unavailable;
+                return new(
+                    ReadProvider(providers, "codex", now),
+                    ReadProvider(providers, "gemini", now),
+                    ReadProvider(providers, "claude", now));
+            }
+
+            // Обратная совместимость со старыми версиями LIMORA без раздела providers.
+            return new(ReadSection(root, now), ProviderLimitSnapshot.Unavailable, ProviderLimitSnapshot.Unavailable);
         } catch (JsonException) { return Unavailable; }
+    }
+
+    private static ProviderLimitSnapshot ReadProvider(JsonElement providers, string key, DateTimeOffset now) =>
+        providers.TryGetProperty(key, out var section) ? ReadSection(section, now) : ProviderLimitSnapshot.Unavailable;
+
+    private static ProviderLimitSnapshot ReadSection(JsonElement section, DateTimeOffset now)
+    {
+        if (!UniqueObject(section)
+            || !section.TryGetProperty("state", out var state) || state.ValueKind != JsonValueKind.String
+            || state.GetString() != "ready"
+            || !section.TryGetProperty("observed_at_utc", out var observed) || observed.ValueKind != JsonValueKind.String
+            || !TryUtc(observed.GetString(), out var timestamp))
+            return ProviderLimitSnapshot.Unavailable;
+        var age = now - timestamp;
+        if (age < TimeSpan.FromSeconds(-30) || age > TimeSpan.FromMinutes(6))
+            return ProviderLimitSnapshot.Unavailable;
+        if (!section.TryGetProperty("windows", out var windows) || !UniqueObject(windows))
+            return ProviderLimitSnapshot.Unavailable;
+        return new(ReadWindow(windows, "five_hour"), ReadWindow(windows, "weekly"));
     }
 
     private static bool UniqueObject(JsonElement value)

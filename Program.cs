@@ -138,6 +138,122 @@ static class Program
         g.DrawString(CodexText(remaining),digits,brush,new RectangleF(16,16,112,112),center);
         return Png(bmp);
     }
+    static string ProviderTitle(LimitProvider provider) => provider switch {
+        LimitProvider.Codex => "CODEX",
+        LimitProvider.Gemini => "GEMINI",
+        LimitProvider.Claude => "CLAUDE",
+        _ => ""
+    };
+    static string LimitPercentText(decimal? remaining) => remaining.HasValue
+        ? decimal.Floor(remaining.Value).ToString(CultureInfo.InvariantCulture) + "%" : "—";
+    // Векторные значки провайдеров в едином стиле с LIMORA (система координат 24×24).
+    static void DrawProviderIcon(Graphics g, LimitProvider provider, float x, float y, float size)
+    {
+        var state = g.Save();
+        g.TranslateTransform(x, y);
+        g.ScaleTransform(size / 24f, size / 24f);
+        switch (provider) {
+            case LimitProvider.Codex: {
+                g.TranslateTransform(12f, 12f);
+                using var pen = new Pen(Color.FromArgb(230, 233, 238), 1.85f) {
+                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
+                };
+                for (int k = 0; k < 6; k++) {
+                    g.DrawLine(pen, 2.55f, 1.47f, 2.55f, -4.95f);
+                    g.DrawArc(pen, -6.55f, -9.50f, 9.10f, 9.10f, 0f, -215f);
+                    g.RotateTransform(60f);
+                }
+                break;
+            }
+            case LimitProvider.Gemini: {
+                using var star = new GraphicsPath();
+                star.AddBezier(12f, 1.5f, 13.2f, 8.1f, 15.9f, 10.8f, 22.5f, 12f);
+                star.AddBezier(22.5f, 12f, 15.9f, 13.2f, 13.2f, 15.9f, 12f, 22.5f);
+                star.AddBezier(12f, 22.5f, 10.8f, 15.9f, 8.1f, 13.2f, 1.5f, 12f);
+                star.AddBezier(1.5f, 12f, 8.1f, 10.8f, 10.8f, 8.1f, 12f, 1.5f);
+                star.CloseFigure();
+                using var grad = new LinearGradientBrush(new RectangleF(1.5f, 1.5f, 21f, 21f), Color.Empty, Color.Empty, 45f);
+                grad.InterpolationColors = new ColorBlend {
+                    Colors = new[] { Color.FromArgb(122, 184, 255), Color.FromArgb(167, 139, 250), Color.FromArgb(110, 231, 183) },
+                    Positions = new[] { 0f, 0.55f, 1f }
+                };
+                g.FillPath(grad, star);
+                break;
+            }
+            case LimitProvider.Claude: {
+                g.TranslateTransform(12f, 12f);
+                g.RotateTransform(15f);
+                using var ray = new Pen(Color.FromArgb(217, 119, 87), 2.5f) {
+                    StartCap = LineCap.Round, EndCap = LineCap.Round
+                };
+                for (int k = 0; k < 4; k++) {
+                    g.DrawLine(ray, 0f, -9.2f, 0f, 9.2f);
+                    g.RotateTransform(45f);
+                }
+                break;
+            }
+        }
+        g.Restore(state);
+    }
+    // Единая кнопка провайдера: сверху значок и название, ниже 5-часовой и недельный остатки с полосами.
+    static byte[] RenderProviderLimit(LimitProvider provider, ProviderLimitSnapshot limits)
+    {
+        using var bmp = new Bitmap(144,144,PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.Clear(Color.FromArgb(12,18,28));
+
+        // Верхняя полоса акцента провайдера.
+        if (provider == LimitProvider.Gemini) {
+            using var barGrad = new LinearGradientBrush(new PointF(0, 0), new PointF(144, 0), Color.Empty, Color.Empty);
+            barGrad.InterpolationColors = new ColorBlend {
+                Colors = new[] { Color.FromArgb(122, 184, 255), Color.FromArgb(167, 139, 250), Color.FromArgb(110, 231, 183) },
+                Positions = new[] { 0f, 0.55f, 1f }
+            };
+            g.FillRectangle(barGrad, 0, 0, 144, 4);
+        } else {
+            var topColor = provider == LimitProvider.Claude ? Color.FromArgb(217, 119, 87) : Color.FromArgb(230, 233, 238);
+            using var topBrush = new SolidBrush(topColor);
+            g.FillRectangle(topBrush, 0, 0, 144, 4);
+        }
+
+        // Заголовок: значок + краткое имя провайдера по центру.
+        var title = ProviderTitle(provider);
+        using var titleFont = new Font("Segoe UI", 17, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var white = new SolidBrush(Color.FromArgb(240, 246, 255));
+        using var measureFmt = StringFormat.GenericTypographic;
+        var titleSize = g.MeasureString(title, titleFont, 144, measureFmt);
+        const float iconSize = 20f;
+        const float gap = 6f;
+        float headerWidth = iconSize + gap + titleSize.Width;
+        float headerX = Math.Max(8f, (144f - headerWidth) / 2f);
+        DrawProviderIcon(g, provider, headerX, 10f, iconSize);
+        g.DrawString(title, titleFont, white, headerX + iconSize + gap, 10f + (iconSize - titleSize.Height) / 2f, measureFmt);
+
+        // Две строки лимитов: сверху 5 часов, снизу неделя (единый порядок с LIMORA).
+        using var tagFont = new Font("Segoe UI", 16, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var valueFont = new Font("Segoe UI", 29, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var tagBrush = new SolidBrush(Color.FromArgb(155, 174, 198));
+        using var railBrush = new SolidBrush(Color.FromArgb(37, 49, 65));
+        using var leftAlign = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        using var rightAlign = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+
+        void DrawRow(string tag, decimal? remaining, bool weekly, float rowTop, float barTop)
+        {
+            var color = CodexColor(remaining, weekly);
+            using var valueBrush = new SolidBrush(color);
+            g.DrawString(tag, tagFont, tagBrush, new RectangleF(12, rowTop + 5, 36, 26), leftAlign);
+            g.DrawString(LimitPercentText(remaining), valueFont, valueBrush, new RectangleF(42, rowTop, 90, 34), rightAlign);
+            g.FillRectangle(railBrush, 12, barTop, 120, 7);
+            if (remaining is > 0)
+                g.FillRectangle(valueBrush, 12, barTop, 120f * (float)(remaining.Value / 100m), 7);
+        }
+
+        DrawRow("5Ч", limits.FiveHour, weekly: false, rowTop: 39f, barTop: 77f);
+        DrawRow("7Д", limits.Weekly, weekly: true, rowTop: 91f, barTop: 129f);
+        return Png(bmp);
+    }
     static byte[] Png(Bitmap bmp) { using var output=new MemoryStream(); bmp.Save(output,ImageFormat.Png);return output.ToArray(); }
     static async Task Send(WebSocket ws,object value,CancellationToken ct)
     {
@@ -145,7 +261,7 @@ static class Program
         try {if(ws.State==WebSocketState.Open) await ws.SendAsync(raw,WebSocketMessageType.Text,true,ct);} finally{SendGate.Release();}
     }
     // Только реальные, видимые кнопки. Один замер на том за цикл.
-    static async Task UpdateKeys(WebSocket ws,CancellationToken ct,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null,Func<CodexLimitSnapshot>? readCodex=null)
+    static async Task UpdateKeys(WebSocket ws,CancellationToken ct,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null,Func<LimoraLimitsSnapshot>? readLimits=null)
     {
         readDisk ??= DiskSnapshot.Read;
         fixedLetters ??= DiskOverview.FixedLetters;
@@ -164,15 +280,26 @@ static class Program
             }
             DiskSnapshot[] all=active.Any(p=>DiskOverview.IsAction(p.Value.Action))?fixedLetters().Select(ReadDisk).ToArray():Array.Empty<DiskSnapshot>();
             var lowest=DiskOverview.LowestFree(all);
-            var codex = active.Any(p => CodexLimitSnapshot.IsAction(p.Value.Action))
-                ? (readCodex ?? CodexLimitSnapshot.Read)() : CodexLimitSnapshot.Unavailable;
+            var limora = active.Any(p => LimoraLimitsSnapshot.IsAction(p.Value.Action))
+                ? (readLimits ?? LimoraLimitsSnapshot.Read)() : LimoraLimitsSnapshot.Unavailable;
             foreach(var pair in active){
                 if(!Visible.TryGetValue(pair.Key,out var binding)||binding!=pair.Value)continue;
-                if (CodexLimitSnapshot.IsAction(binding.Action)) {
-                    var remaining = codex.ForAction(binding.Action);
+                if (LimoraLimitsSnapshot.TryGetProvider(binding.Action, out var provider)) {
+                    var providerLimits = limora.ForProvider(provider);
+                    string providerSig = $"limits/{provider}/{providerLimits.FiveHour?.ToString(CultureInfo.InvariantCulture) ?? "-"}/{providerLimits.Weekly?.ToString(CultureInfo.InvariantCulture) ?? "-"}";
+                    if (Last.TryGetValue(pair.Key, out var prevProvider) && prevProvider == providerSig) continue;
+                    var providerImage = "data:image/png;base64," + Convert.ToBase64String(RenderProviderLimit(provider, providerLimits));
+                    await Send(ws, new { @event = "setImage", context = pair.Key, payload = new { image = providerImage, target = 0 } }, ct);
+                    if (!Visible.TryGetValue(pair.Key, out var afterProviderSend) || afterProviderSend != binding) continue;
+                    Last[pair.Key] = providerSig;
+                    RenderedDisk.TryRemove(pair.Key, out _);
+                    continue;
+                }
+                if (LimoraLimitsSnapshot.IsLegacyAction(binding.Action)) {
+                    var remaining = limora.ForLegacyAction(binding.Action);
                     string codexSignature = $"codex/{binding.Action}/{remaining?.ToString(CultureInfo.InvariantCulture) ?? "-"}";
                     if (Last.TryGetValue(pair.Key,out var previous) && previous==codexSignature) continue;
-                    bool weekly = binding.Action == CodexLimitSnapshot.WeeklyAction;
+                    bool weekly = binding.Action == LimoraLimitsSnapshot.WeeklyAction;
                     var codexImage = "data:image/png;base64," + Convert.ToBase64String(RenderCodexLimit(remaining,weekly));
                     await Send(ws,new{ @event="setImage",context=pair.Key,payload=new{image=codexImage,target=0}},ct);
                     if (!Visible.TryGetValue(pair.Key,out var afterCodexSend) || afterCodexSend!=binding) continue;
@@ -210,7 +337,7 @@ static class Program
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(4));
         while(await timer.WaitForNextTickAsync(ct))await UpdateKeys(ws,ct);
     }
-    static async Task Receive(WebSocket ws,CancellationToken ct, Action<char>? openDisk=null,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null,Func<CodexLimitSnapshot>? readCodex=null)
+    static async Task Receive(WebSocket ws,CancellationToken ct, Action<char>? openDisk=null,Func<char,DiskSnapshot>? readDisk=null,Func<char[]>? fixedLetters=null,Func<LimoraLimitsSnapshot>? readLimits=null)
     {
         openDisk ??= OpenDisk;
         var buffer=new byte[16384];
@@ -234,7 +361,7 @@ static class Program
                 Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);continue;
             }
             if(ev.GetString() is not ("willAppear" or "keyDown" or "didReceiveSettings"))continue;
-            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null&&!DiskFolder.IsAction(action)&&!DiskOverview.IsAction(action)&&!CodexLimitSnapshot.IsAction(action)))continue;
+            if(!root.TryGetProperty("action",out var a)||a.GetString() is not string action||(!IsSystem(action)&&!IsNetwork(action)&&GetLetter(action) is null&&!DiskFolder.IsAction(action)&&!DiskOverview.IsAction(action)&&!LimoraLimitsSnapshot.IsAction(action)))continue;
             if(DiskFolder.IsAction(action)&&(string.IsNullOrWhiteSpace(device)||device.Length>512))continue;
             if(ev.GetString()=="keyDown") {
                 if(!Visible.TryGetValue(context,out var current)||current.Action!=action||current.Device!=device)continue;
@@ -250,14 +377,14 @@ static class Program
                     var route=Navigation.Resolve(device,action);
                     if(route.Kind is FolderRouteKind.Summary or FolderRouteKind.Back){
                         Navigation.Toggle(device);Log($"folder {(route.Kind==FolderRouteKind.Summary?"opened":"closed")}");
-                        await UpdateKeys(ws,ct,readDisk,fixedLetters,readCodex);
+                        await UpdateKeys(ws,ct,readDisk,fixedLetters,readLimits);
                     } else if(route.Kind==FolderRouteKind.Disk)openDisk(route.Letter);
                 }
                 continue;
             }
             // Обычные кнопки не переключаются вместе с папкой, а состояние папки разделено по устройствам.
-            if(ev.GetString()=="willAppear")Log(DiskOverview.IsAction(action)?$"visible overview {action[DiskOverview.Prefix.Length..]}":DiskFolder.IsAction(action)?$"visible folder action {action[DiskFolder.Prefix.Length..]}":GetLetter(action) is char disk?$"visible disk {disk}":CodexLimitSnapshot.IsAction(action)?$"visible codex {action[CodexLimitSnapshot.Prefix.Length..]}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
-            Visible[context]=new(action,device);Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);await UpdateKeys(ws,ct,readDisk,fixedLetters,readCodex);
+            if(ev.GetString()=="willAppear")Log(DiskOverview.IsAction(action)?$"visible overview {action[DiskOverview.Prefix.Length..]}":DiskFolder.IsAction(action)?$"visible folder action {action[DiskFolder.Prefix.Length..]}":GetLetter(action) is char disk?$"visible disk {disk}":LimoraLimitsSnapshot.TryGetProvider(action,out var limProvider)?$"visible limits {limProvider}":LimoraLimitsSnapshot.IsLegacyAction(action)?$"visible codex {action[LimoraLimitsSnapshot.LegacyPrefix.Length..]}":$"visible {action[(IsNetwork(action)?NetworkPrefix.Length:SystemPrefix.Length)..]}");
+            Visible[context]=new(action,device);Last.TryRemove(context,out _);RenderedDisk.TryRemove(context,out _);await UpdateKeys(ws,ct,readDisk,fixedLetters,readLimits);
         }
     }
     // Проверяем маршрутизацию, изоляцию устройств и реальные сообщения setImage
@@ -294,11 +421,14 @@ static class Program
         var opened=new ConcurrentQueue<char>();
         var fixture=new ConcurrentDictionary<char,long>();
         fixture['C']=30L<<30;fixture['E']=40L<<30;
-        var codexFixture = new CodexLimitSnapshot(75.5m, 42m);
-        int codexReads = 0;
+        var limitsFixture = new LimoraLimitsSnapshot(
+            new(75.5m, 42m),
+            new(63.4m, 93m),
+            new(100m, 100m));
+        int limitReads = 0;
         var receive=Receive(plugin,ct,opened.Enqueue,c=>new DiskSnapshot(c,100L<<30,fixture.GetValueOrDefault(c,50L<<30),true),()=>new[]{'C','E'},()=>{
-            Interlocked.Increment(ref codexReads);
-            return Volatile.Read(ref codexFixture);
+            Interlocked.Increment(ref limitReads);
+            return Volatile.Read(ref limitsFixture);
         });
         async Task Emit(string evt,string action,string context,string device="a") {
             var bytes=JsonSerializer.SerializeToUtf8Bytes(new{@event=evt,action,context,device});
@@ -342,28 +472,47 @@ static class Program
             await Emit("keyDown",DiskOverview.FirstAction,"rank");
             await Emit("willAppear",DiskOverview.SecondAction,"second");
             var second=await ReadImage();
-            if (second.Context!="second"||!opened.TryDequeue(out letter)||letter!='E'||!opened.IsEmpty||Volatile.Read(ref codexReads)!=0) return false;
+            if (second.Context!="second"||!opened.TryDequeue(out letter)||letter!='E'||!opened.IsEmpty||Volatile.Read(ref limitReads)!=0) return false;
 
-            // Оба действия используют один снимок за цикл и не управляют компьютером при нажатии.
-            await Emit("willAppear",CodexLimitSnapshot.FiveHourAction,"codex5");
+            // Старые отдельные действия Codex и новые объединённые карточки провайдеров используют один снимок за цикл.
+            await Emit("willAppear",LimoraLimitsSnapshot.FiveHourAction,"codex5");
             var five = await ReadImage();
-            if (five.Context!="codex5" || five.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(75.5m,false)) || Volatile.Read(ref codexReads)!=1) return false;
-            await Emit("willAppear",CodexLimitSnapshot.WeeklyAction,"codexWeek");
+            if (five.Context!="codex5" || five.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(75.5m,false)) || Volatile.Read(ref limitReads)!=1) return false;
+            await Emit("willAppear",LimoraLimitsSnapshot.WeeklyAction,"codexWeek");
             var week = await ReadImage();
-            if (week.Context!="codexWeek" || week.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(42m,true)) || Volatile.Read(ref codexReads)!=2) return false;
-            Volatile.Write(ref codexFixture,new CodexLimitSnapshot(0m,null));
-            await Emit("didReceiveSettings",CodexLimitSnapshot.WeeklyAction,"codexWeek");
-            var limitUpdate = new[]{await ReadImage(),await ReadImage()}.ToDictionary(x=>x.Context,x=>x.Image);
-            if (Volatile.Read(ref codexReads)!=3 ||
+            if (week.Context!="codexWeek" || week.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(42m,true)) || Volatile.Read(ref limitReads)!=2) return false;
+            await Emit("willAppear",LimoraLimitsSnapshot.CodexAction,"provCodex");
+            var provCodex = await ReadImage();
+            if (provCodex.Context!="provCodex" || provCodex.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderProviderLimit(LimitProvider.Codex,new(75.5m,42m))) || Volatile.Read(ref limitReads)!=3) return false;
+            await Emit("willAppear",LimoraLimitsSnapshot.GeminiAction,"provGemini");
+            var provGemini = await ReadImage();
+            if (provGemini.Context!="provGemini" || provGemini.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderProviderLimit(LimitProvider.Gemini,new(63.4m,93m))) || Volatile.Read(ref limitReads)!=4) return false;
+            await Emit("willAppear",LimoraLimitsSnapshot.ClaudeAction,"provClaude");
+            var provClaude = await ReadImage();
+            if (provClaude.Context!="provClaude" || provClaude.Image!="data:image/png;base64,"+Convert.ToBase64String(RenderProviderLimit(LimitProvider.Claude,new(100m,100m))) || Volatile.Read(ref limitReads)!=5) return false;
+
+            Volatile.Write(ref limitsFixture,new LimoraLimitsSnapshot(new(0m,null),new(14.9m,80m),ProviderLimitSnapshot.Unavailable));
+            await Emit("didReceiveSettings",LimoraLimitsSnapshot.WeeklyAction,"codexWeek");
+            var limitUpdate = new[]{await ReadImage(),await ReadImage(),await ReadImage(),await ReadImage(),await ReadImage()}.ToDictionary(x=>x.Context,x=>x.Image);
+            if (Volatile.Read(ref limitReads)!=6 ||
                 !limitUpdate.TryGetValue("codex5",out var exhausted) || exhausted!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(0m,false)) ||
-                !limitUpdate.TryGetValue("codexWeek",out var missing) || missing!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(null,true))) return false;
-            await Emit("keyDown",CodexLimitSnapshot.FiveHourAction,"codex5");
-            await Emit("keyDown",CodexLimitSnapshot.WeeklyAction,"codexWeek");
-            await Emit("willDisappear",CodexLimitSnapshot.FiveHourAction,"codex5");
-            await Emit("willDisappear",CodexLimitSnapshot.WeeklyAction,"codexWeek");
+                !limitUpdate.TryGetValue("codexWeek",out var missing) || missing!="data:image/png;base64,"+Convert.ToBase64String(RenderCodexLimit(null,true)) ||
+                !limitUpdate.TryGetValue("provCodex",out var updCodex) || updCodex!="data:image/png;base64,"+Convert.ToBase64String(RenderProviderLimit(LimitProvider.Codex,new(0m,null))) ||
+                !limitUpdate.TryGetValue("provGemini",out var updGemini) || updGemini!="data:image/png;base64,"+Convert.ToBase64String(RenderProviderLimit(LimitProvider.Gemini,new(14.9m,80m))) ||
+                !limitUpdate.TryGetValue("provClaude",out var updClaude) || updClaude!="data:image/png;base64,"+Convert.ToBase64String(RenderProviderLimit(LimitProvider.Claude,ProviderLimitSnapshot.Unavailable))) return false;
+            await Emit("keyDown",LimoraLimitsSnapshot.FiveHourAction,"codex5");
+            await Emit("keyDown",LimoraLimitsSnapshot.WeeklyAction,"codexWeek");
+            await Emit("keyDown",LimoraLimitsSnapshot.CodexAction,"provCodex");
+            await Emit("keyDown",LimoraLimitsSnapshot.GeminiAction,"provGemini");
+            await Emit("keyDown",LimoraLimitsSnapshot.ClaudeAction,"provClaude");
+            await Emit("willDisappear",LimoraLimitsSnapshot.FiveHourAction,"codex5");
+            await Emit("willDisappear",LimoraLimitsSnapshot.WeeklyAction,"codexWeek");
+            await Emit("willDisappear",LimoraLimitsSnapshot.CodexAction,"provCodex");
+            await Emit("willDisappear",LimoraLimitsSnapshot.GeminiAction,"provGemini");
+            await Emit("willDisappear",LimoraLimitsSnapshot.ClaudeAction,"provClaude");
             await Emit("didReceiveSettings",DiskOverview.FirstAction,"rank");
             var rankAfter = await ReadImage();
-            return rankAfter.Context=="rank" && opened.IsEmpty && Volatile.Read(ref codexReads)==3;
+            return rankAfter.Context=="rank" && opened.IsEmpty && Volatile.Read(ref limitReads)==6;
         } finally {
             cts.Cancel();try {await receive;}catch(OperationCanceledException){}catch(WebSocketException){}
             Visible.Clear();Last.Clear();RenderedDisk.Clear();Navigation.Reset("a");Navigation.Reset("b");
@@ -373,36 +522,60 @@ static class Program
     static bool CodexLimitSelfTest(string output)
     {
         var now = new DateTimeOffset(2026,12,28,12,0,0,TimeSpan.Zero);
-        byte[] Fixture(object windows, DateTimeOffset timestamp, int schema=1, string state="ready", string? timeText=null)
+        byte[] LegacyFixture(object windows, DateTimeOffset timestamp, int schema=1, string state="ready", string? timeText=null)
             => JsonSerializer.SerializeToUtf8Bytes(new { schema, observed_at_utc=timeText ?? timestamp.ToString("O",CultureInfo.InvariantCulture), state, windows });
+        byte[] MultiFixture(object providers, int schema=1)
+            => JsonSerializer.SerializeToUtf8Bytes(new { schema, observed_at_utc=now.ToString("O",CultureInfo.InvariantCulture), state="unavailable", windows=new { }, providers });
         var complete = new { five_hour=new {remaining_percent=0m}, weekly=new {remaining_percent=100m} };
-        var good = Fixture(complete,now);
-        if (CodexLimitSnapshot.Parse(good,now)!=new CodexLimitSnapshot(0m,100m) ||
-            CodexLimitSnapshot.Parse(Fixture(new {five_hour=new {remaining_percent=0.25m}},now),now)!=new CodexLimitSnapshot(0.25m,null) ||
-            CodexLimitSnapshot.Parse(Fixture(new {weekly=new {remaining_percent=19.99m}},now),now)!=new CodexLimitSnapshot(null,19.99m) ||
-            CodexLimitSnapshot.Parse(Fixture(new {five_hour=new {remaining_percent=-1},weekly=new {remaining_percent=44}},now),now)!=new CodexLimitSnapshot(null,44m) ||
-            CodexLimitSnapshot.Parse(Fixture(new {five_hour=new {remaining_percent="99"},weekly=new {remaining_percent=101}},now),now)!=CodexLimitSnapshot.Unavailable ||
-            CodexLimitSnapshot.Parse(Fixture(complete,now.AddSeconds(30)),now)!=new CodexLimitSnapshot(0m,100m) ||
-            CodexLimitSnapshot.Parse(Fixture(complete,now.AddMinutes(-6)),now)!=new CodexLimitSnapshot(0m,100m) ||
-            CodexLimitSnapshot.Parse(Fixture(complete,now,timeText:"2026-12-28T12:00:00Z"),now)!=new CodexLimitSnapshot(0m,100m))
+        var goodLegacy = LegacyFixture(complete,now);
+        LimoraLimitsSnapshot OnlyCodex(decimal? five, decimal? week) => new(new(five,week),ProviderLimitSnapshot.Unavailable,ProviderLimitSnapshot.Unavailable);
+        if (LimoraLimitsSnapshot.Parse(goodLegacy,now)!=OnlyCodex(0m,100m) ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(new {five_hour=new {remaining_percent=0.25m}},now),now)!=OnlyCodex(0.25m,null) ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(new {weekly=new {remaining_percent=19.99m}},now),now)!=OnlyCodex(null,19.99m) ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(new {five_hour=new {remaining_percent=-1},weekly=new {remaining_percent=44}},now),now)!=OnlyCodex(null,44m) ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(new {five_hour=new {remaining_percent="99"},weekly=new {remaining_percent=101}},now),now)!=LimoraLimitsSnapshot.Unavailable ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(complete,now.AddSeconds(30)),now)!=OnlyCodex(0m,100m) ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(complete,now.AddMinutes(-6)),now)!=OnlyCodex(0m,100m) ||
+            LimoraLimitsSnapshot.Parse(LegacyFixture(complete,now,timeText:"2026-12-28T12:00:00Z"),now)!=OnlyCodex(0m,100m))
             return false;
+
+        // Проверка независимого разбора провайдеров Codex, Gemini и Claude / GPT.
+        var multi = MultiFixture(new {
+            codex = new { state="ready", observed_at_utc=now.ToString("O",CultureInfo.InvariantCulture), windows=new { five_hour=new { remaining_percent=28m }, weekly=new { remaining_percent=75m } } },
+            gemini = new { state="ready", observed_at_utc=now.AddMinutes(-2).ToString("O",CultureInfo.InvariantCulture), windows=new { five_hour=new { remaining_percent=73.4m }, weekly=new { remaining_percent=93m } } },
+            claude = new { state="ready", observed_at_utc=now.AddMinutes(-5).ToString("O",CultureInfo.InvariantCulture), windows=new { five_hour=new { remaining_percent=100m }, weekly=new { remaining_percent=100m } } }
+        });
+        if (LimoraLimitsSnapshot.Parse(multi,now)!=new LimoraLimitsSnapshot(new(28m,75m),new(73.4m,93m),new(100m,100m)))
+            return false;
+        // Устаревший или недоступный один провайдер не портит остальных.
+        var partialMulti = MultiFixture(new {
+            codex = new { state="unavailable", observed_at_utc=now.ToString("O",CultureInfo.InvariantCulture), windows=new { five_hour=new { remaining_percent=50m } } },
+            gemini = new { state="ready", observed_at_utc=now.AddMinutes(-7).ToString("O",CultureInfo.InvariantCulture), windows=new { five_hour=new { remaining_percent=50m } } },
+            claude = new { state="ready", observed_at_utc=now.ToString("O",CultureInfo.InvariantCulture), windows=new { five_hour=new { remaining_percent=12.9m }, weekly=new { remaining_percent=4m } } }
+        });
+        if (LimoraLimitsSnapshot.Parse(partialMulti,now)!=new LimoraLimitsSnapshot(ProviderLimitSnapshot.Unavailable,ProviderLimitSnapshot.Unavailable,new(12.9m,4m)))
+            return false;
+
         foreach (var invalid in new[] {
-            Fixture(complete,now.AddSeconds(31)), Fixture(complete,now.AddMinutes(-6).AddSeconds(-1)),
-            Fixture(complete,now,0), Fixture(complete,now,2), Fixture(complete,now,state:"unavailable"),
-            Fixture(complete,now,state:"unknown"), Fixture(complete,now,timeText:"2026-12-28T12:00:00"),
-            Fixture(complete,now,timeText:"2026-12-28T12:00:00+02:00"), Encoding.UTF8.GetBytes("{"),
-            Encoding.UTF8.GetBytes("null"), Encoding.UTF8.GetBytes("{}"), new byte[CodexLimitSnapshot.MaxBytes+1],
-            Encoding.UTF8.GetBytes("{\"schema\":1,\"schema\":2,\"state\":\"ready\"}")
-        }) if (CodexLimitSnapshot.Parse(invalid,now)!=CodexLimitSnapshot.Unavailable) return false;
+            LegacyFixture(complete,now.AddSeconds(31)), LegacyFixture(complete,now.AddMinutes(-6).AddSeconds(-1)),
+            LegacyFixture(complete,now,0), LegacyFixture(complete,now,2), LegacyFixture(complete,now,state:"unavailable"),
+            LegacyFixture(complete,now,state:"unknown"), LegacyFixture(complete,now,timeText:"2026-12-28T12:00:00"),
+            LegacyFixture(complete,now,timeText:"2026-12-28T12:00:00+02:00"), Encoding.UTF8.GetBytes("{"),
+            Encoding.UTF8.GetBytes("null"), Encoding.UTF8.GetBytes("{}"), new byte[LimoraLimitsSnapshot.MaxBytes+1],
+            Encoding.UTF8.GetBytes("{\"schema\":1,\"schema\":2,\"state\":\"ready\"}"),
+            Encoding.UTF8.GetBytes("{\"schema\":1,\"providers\":[]}")
+        }) if (LimoraLimitsSnapshot.Parse(invalid,now)!=LimoraLimitsSnapshot.Unavailable) return false;
         var fixturePath = Path.Combine(output,$"codex-limit-test-{Guid.NewGuid():N}.json");
         try {
-            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=CodexLimitSnapshot.Unavailable) return false;
-            File.WriteAllBytes(fixturePath,good);
-            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=new CodexLimitSnapshot(0m,100m)) return false;
+            if (LimoraLimitsSnapshot.ReadFile(fixturePath,now)!=LimoraLimitsSnapshot.Unavailable) return false;
+            File.WriteAllBytes(fixturePath,goodLegacy);
+            if (LimoraLimitsSnapshot.ReadFile(fixturePath,now)!=OnlyCodex(0m,100m)) return false;
+            File.WriteAllBytes(fixturePath,multi);
+            if (LimoraLimitsSnapshot.ReadFile(fixturePath,now)!=new LimoraLimitsSnapshot(new(28m,75m),new(73.4m,93m),new(100m,100m))) return false;
             File.WriteAllBytes(fixturePath,Encoding.UTF8.GetBytes("{"));
-            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=CodexLimitSnapshot.Unavailable) return false;
-            File.WriteAllBytes(fixturePath,new byte[CodexLimitSnapshot.MaxBytes+1]);
-            if (CodexLimitSnapshot.ReadFile(fixturePath,now)!=CodexLimitSnapshot.Unavailable) return false;
+            if (LimoraLimitsSnapshot.ReadFile(fixturePath,now)!=LimoraLimitsSnapshot.Unavailable) return false;
+            File.WriteAllBytes(fixturePath,new byte[LimoraLimitsSnapshot.MaxBytes+1]);
+            if (LimoraLimitsSnapshot.ReadFile(fixturePath,now)!=LimoraLimitsSnapshot.Unavailable) return false;
         } finally { File.Delete(fixturePath); }
         var cases = new (string Name, decimal? Remaining, bool Weekly, Color Accent, string Text)[] {
             ("codex-limit-default",null,false,Color.FromArgb(150,160,174),"—"),
@@ -434,6 +607,29 @@ static class Program
             if (item.Remaining==0 && image.GetPixel(128,72).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
             if (item.Remaining==25.5m && (image.GetPixel(111,32).ToArgb()!=item.Accent.ToArgb() ||
                 image.GetPixel(32,111).ToArgb()!=Color.FromArgb(37,49,65).ToArgb())) return false;
+        }
+        // Начальные и живые объединённые карточки провайдеров (5 часов + неделя на одной кнопке).
+        var providerCases = new (string Name, LimitProvider Provider, ProviderLimitSnapshot Limits)[] {
+            ("limits-codex-default", LimitProvider.Codex, ProviderLimitSnapshot.Unavailable),
+            ("limits-gemini-default", LimitProvider.Gemini, ProviderLimitSnapshot.Unavailable),
+            ("limits-claude-default", LimitProvider.Claude, ProviderLimitSnapshot.Unavailable),
+            ("limits-codex-live", LimitProvider.Codex, new(73m, 41m)),
+            ("limits-gemini-live", LimitProvider.Gemini, new(18.9m, 93m)),
+            ("limits-claude-live", LimitProvider.Claude, new(100m, 4.5m)),
+            ("limits-codex-zero", LimitProvider.Codex, new(0m, 100m))
+        };
+        foreach (var item in providerCases) {
+            byte[] png = RenderProviderLimit(item.Provider, item.Limits);
+            File.WriteAllBytes(Path.Combine(output, item.Name + ".png"), png);
+            using var stream = new MemoryStream(png);
+            using var image = new Bitmap(stream);
+            if (image.Width!=144 || image.Height!=144) return false;
+            var fiveColor = CodexColor(item.Limits.FiveHour, weekly: false);
+            var weekColor = CodexColor(item.Limits.Weekly, weekly: true);
+            if (item.Limits.FiveHour is > 0 && image.GetPixel(14, 80).ToArgb()!=fiveColor.ToArgb()) return false;
+            if (item.Limits.FiveHour is null or 0 && image.GetPixel(14, 80).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
+            if (item.Limits.Weekly is > 0 && image.GetPixel(14, 132).ToArgb()!=weekColor.ToArgb()) return false;
+            if (item.Limits.Weekly is null or 0 && image.GetPixel(14, 132).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
         }
         return true;
     }

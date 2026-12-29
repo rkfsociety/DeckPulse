@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $name = 'com.rkfsociety.deckpulse.sdPlugin'
 $manifest = Get-Content -LiteralPath (Join-Path $root "$name/manifest.json") -Raw -Encoding utf8 | ConvertFrom-Json
@@ -19,8 +19,10 @@ $plugin = Join-Path $staging $name
 New-Item -ItemType Directory -Path (Join-Path $plugin 'plugin') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "$name/manifest.json") -Destination $plugin
 Copy-Item -LiteralPath (Join-Path $root "$name/images") -Destination $plugin -Recurse
-# Начальное изображение совпадает с серым состоянием живой карточки; бинарник генерируется самопроверкой.
-Copy-Item -LiteralPath (Join-Path $preview 'codex-limit-default.png') -Destination (Join-Path $plugin 'images')
+# Начальные изображения совпадают с серым состоянием живых карточек; бинарники генерируются самопроверкой.
+foreach($img in @('codex-limit-default.png','limits-codex-default.png','limits-gemini-default.png','limits-claude-default.png')) {
+    Copy-Item -LiteralPath (Join-Path $preview $img) -Destination (Join-Path $plugin 'images')
+}
 foreach($file in @('DeckPulse.exe','DeckPulse.dll','DeckPulse.deps.json','DeckPulse.runtimeconfig.json')) { Copy-Item -LiteralPath (Join-Path $publish $file) -Destination (Join-Path $plugin 'plugin') }
 $zip = Join-Path $artifacts "$name.zip"
 Compress-Archive -LiteralPath $plugin -DestinationPath $zip -Force

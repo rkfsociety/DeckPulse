@@ -4,10 +4,10 @@
   "Name": "DeckPulse",
   "Icon": "images/deckpulse",
   "CodePath": "plugin/DeckPulse.exe",
-  "Description": "Локальный мониторинг Windows и остатков лимитов Codex",
+  "Description": "Локальный мониторинг Windows и остатков лимитов LIMORA (Codex, Gemini, Claude / GPT)",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.6.0",
+  "Version": "0.7.0",
   "OS": [
     {
       "Platform": "windows",
@@ -407,6 +407,63 @@
       "SupportedInMultiActions": false,
       "Tooltip": "Остаток недельного лимита Codex (локальный снимок LIMORA).",
       "UUID": "com.rkfsociety.deckpulse.codex.weekly"
+    },
+    {
+      "Icon": "images/limits-codex-default.png",
+      "Name": "Codex",
+      "States": [
+        {
+          "Image": "images/limits-codex-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Пятичасовой и недельный остаток лимитов Codex на одной кнопке (локальный снимок LIMORA).",
+      "UUID": "com.rkfsociety.deckpulse.limits.codex"
+    },
+    {
+      "Icon": "images/limits-gemini-default.png",
+      "Name": "Gemini",
+      "States": [
+        {
+          "Image": "images/limits-gemini-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Пятичасовой и недельный остаток лимитов Gemini на одной кнопке (локальный снимок LIMORA).",
+      "UUID": "com.rkfsociety.deckpulse.limits.gemini"
+    },
+    {
+      "Icon": "images/limits-claude-default.png",
+      "Name": "Claude / GPT",
+      "States": [
+        {
+          "Image": "images/limits-claude-default.png",
+          "TitleAlignment": "middle",
+          "FontSize": "13"
+        }
+      ],
+      "Controllers": [
+        "Keypad",
+        "Information"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "Tooltip": "Пятичасовой и недельный остаток лимитов Claude / GPT на одной кнопке (локальный снимок LIMORA).",
+      "UUID": "com.rkfsociety.deckpulse.limits.claude"
     }
   ]
 }
