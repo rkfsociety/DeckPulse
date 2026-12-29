@@ -138,64 +138,9 @@ static class Program
         g.DrawString(CodexText(remaining),digits,brush,new RectangleF(16,16,112,112),center);
         return Png(bmp);
     }
-    static string ProviderTitle(LimitProvider provider) => provider switch {
-        LimitProvider.Codex => "CODEX",
-        LimitProvider.Gemini => "GEMINI",
-        LimitProvider.Claude => "CLAUDE",
-        _ => ""
-    };
     static string LimitPercentText(decimal? remaining) => remaining.HasValue
         ? decimal.Floor(remaining.Value).ToString(CultureInfo.InvariantCulture) + "%" : "—";
-    // Векторные значки провайдеров в едином стиле с LIMORA (система координат 24×24).
-    static void DrawProviderIcon(Graphics g, LimitProvider provider, float x, float y, float size)
-    {
-        var state = g.Save();
-        g.TranslateTransform(x, y);
-        g.ScaleTransform(size / 24f, size / 24f);
-        switch (provider) {
-            case LimitProvider.Codex: {
-                g.TranslateTransform(12f, 12f);
-                using var pen = new Pen(Color.FromArgb(230, 233, 238), 1.85f) {
-                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
-                };
-                for (int k = 0; k < 6; k++) {
-                    g.DrawLine(pen, 2.55f, 1.47f, 2.55f, -4.95f);
-                    g.DrawArc(pen, -6.55f, -9.50f, 9.10f, 9.10f, 0f, -215f);
-                    g.RotateTransform(60f);
-                }
-                break;
-            }
-            case LimitProvider.Gemini: {
-                using var star = new GraphicsPath();
-                star.AddBezier(12f, 1.5f, 13.2f, 8.1f, 15.9f, 10.8f, 22.5f, 12f);
-                star.AddBezier(22.5f, 12f, 15.9f, 13.2f, 13.2f, 15.9f, 12f, 22.5f);
-                star.AddBezier(12f, 22.5f, 10.8f, 15.9f, 8.1f, 13.2f, 1.5f, 12f);
-                star.AddBezier(1.5f, 12f, 8.1f, 10.8f, 10.8f, 8.1f, 12f, 1.5f);
-                star.CloseFigure();
-                using var grad = new LinearGradientBrush(new RectangleF(1.5f, 1.5f, 21f, 21f), Color.Empty, Color.Empty, 45f);
-                grad.InterpolationColors = new ColorBlend {
-                    Colors = new[] { Color.FromArgb(122, 184, 255), Color.FromArgb(167, 139, 250), Color.FromArgb(110, 231, 183) },
-                    Positions = new[] { 0f, 0.55f, 1f }
-                };
-                g.FillPath(grad, star);
-                break;
-            }
-            case LimitProvider.Claude: {
-                g.TranslateTransform(12f, 12f);
-                g.RotateTransform(15f);
-                using var ray = new Pen(Color.FromArgb(217, 119, 87), 2.5f) {
-                    StartCap = LineCap.Round, EndCap = LineCap.Round
-                };
-                for (int k = 0; k < 4; k++) {
-                    g.DrawLine(ray, 0f, -9.2f, 0f, 9.2f);
-                    g.RotateTransform(45f);
-                }
-                break;
-            }
-        }
-        g.Restore(state);
-    }
-    // Единая кнопка провайдера: сверху значок и название, ниже 5-часовой и недельный остатки с полосами.
+    // Единая кнопка провайдера: сверху цветная полоса провайдера, ниже крупные 5-часовой и недельный остатки с полосами.
     static byte[] RenderProviderLimit(LimitProvider provider, ProviderLimitSnapshot limits)
     {
         using var bmp = new Bitmap(144,144,PixelFormat.Format32bppArgb);
@@ -204,54 +149,37 @@ static class Program
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         g.Clear(Color.FromArgb(12,18,28));
 
-        // Верхняя полоса акцента провайдера.
+        // Верхняя полоса акцента провайдера (хорошо заметна даже со скруглённой рамкой клавиши).
         if (provider == LimitProvider.Gemini) {
             using var barGrad = new LinearGradientBrush(new PointF(0, 0), new PointF(144, 0), Color.Empty, Color.Empty);
             barGrad.InterpolationColors = new ColorBlend {
                 Colors = new[] { Color.FromArgb(122, 184, 255), Color.FromArgb(167, 139, 250), Color.FromArgb(110, 231, 183) },
                 Positions = new[] { 0f, 0.55f, 1f }
             };
-            g.FillRectangle(barGrad, 0, 0, 144, 4);
+            g.FillRectangle(barGrad, 0, 0, 144, 8);
         } else {
             var topColor = provider == LimitProvider.Claude ? Color.FromArgb(217, 119, 87) : Color.FromArgb(230, 233, 238);
             using var topBrush = new SolidBrush(topColor);
-            g.FillRectangle(topBrush, 0, 0, 144, 4);
+            g.FillRectangle(topBrush, 0, 0, 144, 8);
         }
 
-        // Заголовок: значок + краткое имя провайдера по центру.
-        var title = ProviderTitle(provider);
-        using var titleFont = new Font("Segoe UI", 17, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var white = new SolidBrush(Color.FromArgb(240, 246, 255));
-        using var measureFmt = StringFormat.GenericTypographic;
-        var titleSize = g.MeasureString(title, titleFont, 144, measureFmt);
-        const float iconSize = 20f;
-        const float gap = 6f;
-        float headerWidth = iconSize + gap + titleSize.Width;
-        float headerX = Math.Max(8f, (144f - headerWidth) / 2f);
-        DrawProviderIcon(g, provider, headerX, 10f, iconSize);
-        g.DrawString(title, titleFont, white, headerX + iconSize + gap, 10f + (iconSize - titleSize.Height) / 2f, measureFmt);
-
-        // Две строки лимитов: сверху 5 часов, снизу неделя (единый порядок с LIMORA).
-        using var tagFont = new Font("Segoe UI", 16, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var valueFont = new Font("Segoe UI", 29, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var tagBrush = new SolidBrush(Color.FromArgb(155, 174, 198));
+        // Две крупные строки без текстовых подписей: сверху 5 часов, снизу неделя.
         using var railBrush = new SolidBrush(Color.FromArgb(37, 49, 65));
-        using var leftAlign = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
-        using var rightAlign = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
 
-        void DrawRow(string tag, decimal? remaining, bool weekly, float rowTop, float barTop)
+        void DrawRow(decimal? remaining, bool weekly, float rowTop, float barTop)
         {
             var color = CodexColor(remaining, weekly);
             using var valueBrush = new SolidBrush(color);
-            g.DrawString(tag, tagFont, tagBrush, new RectangleF(12, rowTop + 5, 36, 26), leftAlign);
-            g.DrawString(LimitPercentText(remaining), valueFont, valueBrush, new RectangleF(42, rowTop, 90, 34), rightAlign);
-            g.FillRectangle(railBrush, 12, barTop, 120, 7);
+            using var valueFont = new Font("Segoe UI", remaining == 100 ? 44 : 48, FontStyle.Bold, GraphicsUnit.Pixel);
+            g.DrawString(LimitPercentText(remaining), valueFont, valueBrush, new RectangleF(0, rowTop, 144, 52), center);
+            g.FillRectangle(railBrush, 16, barTop, 112, 7);
             if (remaining is > 0)
-                g.FillRectangle(valueBrush, 12, barTop, 120f * (float)(remaining.Value / 100m), 7);
+                g.FillRectangle(valueBrush, 16, barTop, 112f * (float)(remaining.Value / 100m), 7);
         }
 
-        DrawRow("5Ч", limits.FiveHour, weekly: false, rowTop: 39f, barTop: 77f);
-        DrawRow("7Д", limits.Weekly, weekly: true, rowTop: 91f, barTop: 129f);
+        DrawRow(limits.FiveHour, weekly: false, rowTop: 12f, barTop: 65f);
+        DrawRow(limits.Weekly, weekly: true, rowTop: 74f, barTop: 126f);
         return Png(bmp);
     }
     static byte[] Png(Bitmap bmp) { using var output=new MemoryStream(); bmp.Save(output,ImageFormat.Png);return output.ToArray(); }
@@ -626,10 +554,10 @@ static class Program
             if (image.Width!=144 || image.Height!=144) return false;
             var fiveColor = CodexColor(item.Limits.FiveHour, weekly: false);
             var weekColor = CodexColor(item.Limits.Weekly, weekly: true);
-            if (item.Limits.FiveHour is > 0 && image.GetPixel(14, 80).ToArgb()!=fiveColor.ToArgb()) return false;
-            if (item.Limits.FiveHour is null or 0 && image.GetPixel(14, 80).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
-            if (item.Limits.Weekly is > 0 && image.GetPixel(14, 132).ToArgb()!=weekColor.ToArgb()) return false;
-            if (item.Limits.Weekly is null or 0 && image.GetPixel(14, 132).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
+            if (item.Limits.FiveHour is > 0 && image.GetPixel(18, 68).ToArgb()!=fiveColor.ToArgb()) return false;
+            if (item.Limits.FiveHour is null or 0 && image.GetPixel(18, 68).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
+            if (item.Limits.Weekly is > 0 && image.GetPixel(18, 129).ToArgb()!=weekColor.ToArgb()) return false;
+            if (item.Limits.Weekly is null or 0 && image.GetPixel(18, 129).ToArgb()!=Color.FromArgb(37,49,65).ToArgb()) return false;
         }
         return true;
     }

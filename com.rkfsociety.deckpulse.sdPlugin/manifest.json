@@ -7,7 +7,7 @@
   "Description": "Локальный мониторинг Windows и остатков лимитов LIMORA (Codex, Gemini, Claude / GPT)",
   "Category": "DeckPulse",
   "CategoryIcon": "images/deckpulse.png",
-  "Version": "0.7.0",
+  "Version": "0.7.1",
   "OS": [
     {
       "Platform": "windows",
